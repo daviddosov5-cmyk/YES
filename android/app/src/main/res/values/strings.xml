@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">6 Б</string>
+    <string name="title_activity_main">6 Б</string>
+    <string name="package_name">kz.class6b.portal</string>
+    <string name="custom_url_scheme">kz.class6b.portal</string>
+</resources>

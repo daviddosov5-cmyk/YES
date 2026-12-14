@@ -58,4 +58,3 @@ npm run dev
 В репозитории уже подготовлен workflow `.github/workflows/deploy-pages.yml`. Перед первым запуском добавь в настройках репозитория → **Settings → Secrets and variables → Actions → Variables** переменные `NEXT_PUBLIC_SUPABASE_URL` и `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`. Затем в **Settings → Pages** выбери публикацию через **GitHub Actions**. После этого каждый push в `main` соберёт и опубликует сайт. Пока две переменные не добавлены, workflow пропускает сборку. GitHub Pages — публичный сайт; используй только вымышленные ники.
 
 Старый пароль администратора удалён из клиентского кода. При настроенном Supabase сервер разрешает модерацию и загрузку файлов только учётной записи, UUID которой добавлен в `public.class_admins`.
-
