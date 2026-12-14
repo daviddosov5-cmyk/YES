@@ -8,6 +8,10 @@ type Section = "home" | "cards" | "activities" | "ideas";
 type Idea = { id: string; title: string; details: string; category: string; votes: number; status: string; author: string };
 type StoredIdea = Omit<Idea, "id"> & { id?: string };
 type CloudIdea = { id: string; title: string; details: string; category: string; votes: number; status: "pending" | "approved"; author_name: string };
+type CloudMember = { user_id: string; display_name: string; created_at: string; post_count: number };
+type AdminTab = "posts" | "accounts";
+type PendingAdminDelete = { kind: "post" | "account"; id: string; label: string };
+const questionsPerPage = 6;
 type Flashcard = { prompt: string; options: string[]; answer: number; explanation: string };
 type IconName = "home" | "cards" | "activities" | "ideas" | "settings";
 type AuthMode = "login" | "register" | "recover";
@@ -266,6 +270,13 @@ export default function Home() {
   const [nickname, setNickname] = useState("");
   const [showForm, setShowForm] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [showAdminPanel, setShowAdminPanel] = useState(false);
+  const [adminTab, setAdminTab] = useState<AdminTab>("posts");
+  const [members, setMembers] = useState<CloudMember[]>([]);
+  const [membersLoading, setMembersLoading] = useState(false);
+  const [adminError, setAdminError] = useState("");
+  const [pendingAdminDelete, setPendingAdminDelete] = useState<PendingAdminDelete | null>(null);
+  const [adminActionLoading, setAdminActionLoading] = useState(false);
   const [ideaTitle, setIdeaTitle] = useState("");
   const [ideaDetails, setIdeaDetails] = useState("");
   const [ideaCategory, setIdeaCategory] = useState("15 минутка");
@@ -274,7 +285,7 @@ export default function Home() {
   const [activeDeck, setActiveDeck] = useState<number | null>(null);
   const [shuffledCards, setShuffledCards] = useState<Flashcard[]>([]);
   const [questionIndex, setQuestionIndex] = useState(0);
-  const [selectedAnswer, setSelectedAnswer] = useState<number | null>(null);
+  const [selectedAnswers, setSelectedAnswers] = useState<Record<number, number>>({});
   const [isCloudAdmin, setIsCloudAdmin] = useState(false);
   const [cloudReady, setCloudReady] = useState(false);
   const [cloudError, setCloudError] = useState("");
@@ -425,7 +436,7 @@ export default function Home() {
   }, [authReady, isAuthenticated]);
 
   const pageTitle: Record<Section, string> = {
-    home: "",
+    home: "Что сегодня?",
     cards: "Карточки",
     activities: "15 минут",
     ideas: "Идеи класса",
@@ -500,19 +511,82 @@ export default function Home() {
     setCloudError("");
   }
 
-  async function removeIdea(ideaId: string) {
+  async function loadClassMembers() {
     const client = getSupabaseClient();
-    if (client) {
-      if (!isCloudAdmin) { setCloudError("Для модерации этому устройству нужно назначить права администратора в Supabase."); return; }
-      const { error } = await client.from("class_ideas").delete().eq("id", ideaId);
-      if (error) { setCloudError("Не удалось убрать идею. Проверь права администратора."); return; }
+    if (!client || !isCloudAdmin) {
+      setAdminError("Список аккаунтов доступен только администратору при подключённом хранилище.");
+      return;
     }
-    setIdeas((current) => current.filter((idea) => idea.id !== ideaId));
-    setCloudError("");
+    setMembersLoading(true);
+    setAdminError("");
+    const { data, error } = await client.rpc("admin_list_class_members");
+    if (error) {
+      setAdminError("Не удалось загрузить аккаунты. Проверь, что SQL‑настройка админки применена в Supabase.");
+    } else {
+      setMembers((data ?? []) as CloudMember[]);
+    }
+    setMembersLoading(false);
+  }
+
+  function openAdminPanel() {
+    if (!isCloudAdmin) return;
+    setAdminTab("posts");
+    setAdminError("");
+    setShowSettings(false);
+    setShowAdminPanel(true);
+  }
+
+  function requestPostDeletion(idea: Idea) {
+    setAdminError("");
+    setPendingAdminDelete({ kind: "post", id: idea.id, label: idea.title });
+  }
+
+  function requestAccountDeletion(member: CloudMember) {
+    setAdminError("");
+    setPendingAdminDelete({ kind: "account", id: member.user_id, label: member.display_name });
+  }
+
+  async function confirmAdminDeletion() {
+    if (!pendingAdminDelete || adminActionLoading || !isCloudAdmin) return;
+    setAdminActionLoading(true);
+    setAdminError("");
+    const target = pendingAdminDelete;
+
+    if (target.kind === "post") {
+      const client = getSupabaseClient();
+      if (!client) {
+        setAdminError("Хранилище не подключено. Пост не удалён.");
+      } else {
+        const { error } = await client.from("class_ideas").delete().eq("id", target.id);
+        if (error) {
+          setAdminError("Не удалось удалить пост. Проверь права администратора.");
+        } else {
+          setIdeas((current) => current.filter((idea) => idea.id !== target.id));
+          setVoted((current) => current.filter((ideaId) => ideaId !== target.id));
+          setPendingAdminDelete(null);
+        }
+      }
+    } else {
+      const client = getSupabaseClient();
+      if (!client) {
+        setAdminError("Хранилище не подключено. Аккаунт не удалён.");
+      } else {
+        const { data, error } = await client.rpc("admin_delete_class_member", { target_user_id: target.id });
+        if (error || data !== true) {
+          setAdminError("Не удалось удалить аккаунт. Возможно, это администратор или SQL‑настройка ещё не применена.");
+        } else {
+          setMembers((current) => current.filter((member) => member.user_id !== target.id));
+          const refreshed = await client.from("class_ideas").select("id,title,details,category,author_name,status,votes").order("created_at", { ascending: false });
+          if (!refreshed.error) setIdeas(((refreshed.data ?? []) as CloudIdea[]).map(fromCloudIdea));
+          setPendingAdminDelete(null);
+        }
+      }
+    }
+    setAdminActionLoading(false);
   }
 
   function renderIdeaCard(idea: Idea) {
-    return <article className="idea-row" key={idea.id}><div className="row-copy"><small>{idea.category} · {idea.author}</small><b>{idea.title}</b>{idea.details && <small>{idea.details}</small>}<small className="idea-status">{idea.status}</small></div>{canModerate && idea.status === "На проверке" ? <div className="moderation-actions"><button onClick={() => { void moderateIdea(idea.id); }}>Одобрить</button><button onClick={() => { void removeIdea(idea.id); }}>Убрать</button></div> : <button className={voted.includes(idea.id) ? "vote-button voted" : "vote-button"} onClick={() => { void toggleVote(idea.id); }}>{voted.includes(idea.id) ? "Поддержано" : "Поддержать"} · {idea.votes}</button>}</article>;
+    return <article className="idea-row" key={idea.id}><div className="row-copy"><small>{idea.category} · {idea.author}</small><b>{idea.title}</b>{idea.details && <small>{idea.details}</small>}<small className="idea-status">{idea.status}</small></div>{canModerate && idea.status === "На проверке" ? <div className="moderation-actions"><button onClick={() => { void moderateIdea(idea.id); }}>Одобрить</button><button onClick={() => requestPostDeletion(idea)}>Убрать</button></div> : <button className={voted.includes(idea.id) ? "vote-button voted" : "vote-button"} onClick={() => { void toggleVote(idea.id); }}>{voted.includes(idea.id) ? "Поддержано" : "Поддержать"} · {idea.votes}</button>}</article>;
   }
 
   async function submitAuth(event: React.FormEvent<HTMLFormElement>) {
@@ -589,6 +663,8 @@ export default function Home() {
   }
 
   const currentQuestion = activeDeck === null ? null : shuffledCards[questionIndex] ?? null;
+  const quizQuestions = activeDeck === null ? [] : shuffledCards.slice(questionIndex, questionIndex + questionsPerPage);
+  const answeredInBatch = quizQuestions.filter((_, index) => selectedAnswers[questionIndex + index] !== undefined).length;
   const fifteenMinuteIdeas = ideas.filter(isFifteenMinuteIdea);
   const canModerate = isCloudAdmin;
 
@@ -645,9 +721,8 @@ export default function Home() {
       </header>
 
       <section className="accent-heading">
-        <div className="heading-overline">КЛАССНЫЙ ПОРТАЛ</div>
         {pageTitle[section] && <h1>{pageTitle[section]}</h1>}
-        <p>{section === "home" ? "Карточки и идеи для нашего класса" : section === "cards" ? "Выбери тему и проверь себя" : section === "activities" ? "Игры без телефона и подготовки" : "Предложения от ребят"}</p>
+        <p>{section === "home" ? "Карточки, короткие игры и идеи" : section === "cards" ? "Выбери тему и проверь себя" : section === "activities" ? "Игры без телефона и подготовки" : "Предложения от ребят"}</p>
       </section>
 
       <div className="screen-content" key={section}>
@@ -656,7 +731,7 @@ export default function Home() {
         {section === "home" && <>
           <section className="content-section">
             <div className="section-title"><div><b>Повторение</b><small>Выбери набор вопросов</small></div><button onClick={() => setSection("cards")}>Все</button></div>
-            <div className="home-decks">{decks.map((deck, index) => <button className="glass-row" key={deck.title} onClick={() => { setSection("cards"); setActiveDeck(index); setShuffledCards(shuffleCards(deck.cards)); setQuestionIndex(0); setSelectedAnswer(null); }}><span className="row-copy"><b>{deck.title}</b><small>{deck.subject} · {questionCountLabel(deck.cards.length)}</small></span><span className="row-action">Открыть</span></button>)}</div>
+            <div className="home-decks">{decks.map((deck, index) => <button className="glass-row" key={deck.title} onClick={() => { setSection("cards"); setActiveDeck(index); setShuffledCards(shuffleCards(deck.cards)); setQuestionIndex(0); setSelectedAnswers({}); }}><span className="row-copy"><b>{deck.title}</b><small>{deck.subject} · {questionCountLabel(deck.cards.length)}</small></span><span className="row-action">Открыть</span></button>)}</div>
           </section>
           <section className="content-section">
             <div className="section-title"><div><b>Предложения класса</b><small>{ideas.length ? `${ideas.length} предложений` : "Пока пусто"}</small></div><button onClick={() => setSection("ideas")}>Открыть</button></div>
@@ -665,7 +740,61 @@ export default function Home() {
         </>}
 
         {section === "cards" && <section className="content-section">
-          {!currentQuestion ? <div className="home-decks">{decks.map((deck, index) => <button className="glass-row" key={deck.title} onClick={() => { setActiveDeck(index); setShuffledCards(shuffleCards(deck.cards)); setQuestionIndex(0); setSelectedAnswer(null); }}><span className="row-copy"><b>{deck.title}</b><small>{deck.subject} · {questionCountLabel(deck.cards.length)}</small></span><span className="row-action">Начать</span></button>)}</div> : <div className="quiz-panel"><div className="quiz-status">Вопрос {questionIndex + 1} из {shuffledCards.length}<span>{decks[activeDeck!].subject}</span></div><h2>{currentQuestion.prompt}</h2><div className="answer-list">{currentQuestion.options.map((option, index) => <button key={option} disabled={selectedAnswer !== null} className={selectedAnswer === null ? "answer-option" : index === currentQuestion.answer ? "answer-option correct" : selectedAnswer === index ? "answer-option incorrect" : "answer-option"} onClick={() => setSelectedAnswer(index)}><span className="answer-letter">{String.fromCharCode(65 + index)}</span><span>{option}</span>{selectedAnswer !== null && index === currentQuestion.answer && <small>Верный ответ</small>}</button>)}</div>{selectedAnswer !== null && <div className={selectedAnswer === currentQuestion.answer ? "answer-feedback correct-feedback" : "answer-feedback wrong-feedback"}><b>{selectedAnswer === currentQuestion.answer ? "Верно" : "Попробуй запомнить"}</b><p>{currentQuestion.explanation}</p><button onClick={() => { if (questionIndex + 1 >= shuffledCards.length) { setShuffledCards(shuffleCards(decks[activeDeck!].cards)); setQuestionIndex(0); } else { setQuestionIndex(questionIndex + 1); } setSelectedAnswer(null); }}>Следующий вопрос</button></div>}<button className="back-link" onClick={() => { setActiveDeck(null); setShuffledCards([]); setSelectedAnswer(null); }}>К наборам</button></div>}
+          {!currentQuestion ? (
+            <div className="home-decks">
+              {decks.map((deck, index) => <button className="glass-row" key={deck.title} onClick={() => { setActiveDeck(index); setShuffledCards(shuffleCards(deck.cards)); setQuestionIndex(0); setSelectedAnswers({}); }}>
+                <span className="row-copy"><b>{deck.title}</b><small>{deck.subject} · {questionCountLabel(deck.cards.length)}</small></span>
+                <span className="row-action">Начать</span>
+              </button>)}
+            </div>
+          ) : (
+            <div className="quiz-panel">
+              <div className="quiz-status">
+                <span>Задания {questionIndex + 1}–{questionIndex + quizQuestions.length} из {shuffledCards.length}</span>
+                <span>{decks[activeDeck!].subject}</span>
+              </div>
+              <div className="quiz-question-list">
+                {quizQuestions.map((question, batchIndex) => {
+                  const absoluteIndex = questionIndex + batchIndex;
+                  const selectedAnswer = selectedAnswers[absoluteIndex];
+                  return <article className="quiz-question-card" key={absoluteIndex}>
+                    <div className="quiz-question-number">Задание {absoluteIndex + 1}</div>
+                    <h2>{question.prompt}</h2>
+                    <div className="answer-list">
+                      {question.options.map((option, optionIndex) => <button
+                        key={String(absoluteIndex) + "-" + String(optionIndex)}
+                        disabled={selectedAnswer !== undefined}
+                        className={selectedAnswer === undefined ? "answer-option" : optionIndex === question.answer ? "answer-option correct" : selectedAnswer === optionIndex ? "answer-option incorrect" : "answer-option"}
+                        onClick={() => setSelectedAnswers((current) => ({ ...current, [absoluteIndex]: optionIndex }))}
+                      >
+                        <span className="answer-letter">{String.fromCharCode(65 + optionIndex)}</span>
+                        <span>{option}</span>
+                        {selectedAnswer !== undefined && optionIndex === question.answer && <small>Верный ответ</small>}
+                      </button>)}
+                    </div>
+                    {selectedAnswer !== undefined && <div className={selectedAnswer === question.answer ? "answer-feedback correct-feedback" : "answer-feedback wrong-feedback"}>
+                      <b>{selectedAnswer === question.answer ? "Верно" : "Запомни ответ"}</b>
+                      <p>{question.explanation}</p>
+                    </div>}
+                  </article>;
+                })}
+              </div>
+              {answeredInBatch === quizQuestions.length ? (
+                <button className="next-question-button" onClick={() => {
+                  const nextStart = questionIndex + questionsPerPage;
+                  if (nextStart >= shuffledCards.length) {
+                    setShuffledCards(shuffleCards(decks[activeDeck!].cards));
+                    setQuestionIndex(0);
+                  } else setQuestionIndex(nextStart);
+                  setSelectedAnswers({});
+                }}>
+                  {questionIndex + quizQuestions.length >= shuffledCards.length ? "Перемешать и начать заново" : "Следующий блок · 6 заданий"}
+                  <span aria-hidden="true">→</span>
+                </button>
+              ) : <p className="quiz-batch-hint">Ответь на все задания блока: {answeredInBatch} из {quizQuestions.length}</p>}
+              <button className="back-link" onClick={() => { setActiveDeck(null); setShuffledCards([]); setSelectedAnswers({}); }}>К наборам</button>
+            </div>
+          )}
         </section>}
 
         {section === "activities" && <section className="content-section"><div className="section-title"><div><b>Идеи на 15 минут</b><small>{fifteenMinuteIdeas.length ? "Выбирайте и поддерживайте идеи" : "Предложи короткую игру для класса"}</small></div><button onClick={() => { setIdeaCategory("15 минутка"); setShowForm(true); }}>Предложить идею</button></div>{fifteenMinuteIdeas.length ? <div className="idea-list">{fifteenMinuteIdeas.map(renderIdeaCard)}</div> : <EmptyState description="Добавь короткую игру или занятие для класса." onSuggest={() => { setIdeaCategory("15 минутка"); setShowForm(true); }}/>}</section>}
@@ -679,7 +808,40 @@ export default function Home() {
 
       {showForm && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowForm(false); }}><form className="modal" onSubmit={saveIdea}><button type="button" className="modal-close" onClick={() => setShowForm(false)}>Закрыть</button><h2>Предложение</h2><label>Тип<select value={ideaCategory} onChange={(event) => setIdeaCategory(event.target.value)}><option>15 минутка</option><option>Набор карточек</option></select></label><label>Название<input required maxLength={70} value={ideaTitle} onChange={(event) => setIdeaTitle(event.target.value)} placeholder="Например, викторина про Астану"/></label><label>Описание<textarea maxLength={500} value={ideaDetails} onChange={(event) => setIdeaDetails(event.target.value)} placeholder="Коротко опиши идею"/></label><p className="modal-note">Предложение появится после проверки администратором.</p><button className="primary-button" type="submit">Отправить</button></form></div>}
 
-      {showSettings && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowSettings(false); }}><section className="modal settings-modal" aria-labelledby="settings-title"><button type="button" className="modal-close" onClick={() => setShowSettings(false)}>Закрыть</button><div className="settings-heading"><span className="settings-mark"><Icon name="settings"/></span><div><h2 id="settings-title">Настройки</h2><p>Настрой приложение под себя</p></div></div><div className="setting-card"><div className="setting-copy"><b>Оформление</b><small>Выбери удобную тему</small></div><div className="theme-switch" role="group" aria-label="Тема оформления"><button type="button" aria-pressed={theme === "light"} className={theme === "light" ? "selected" : ""} onClick={() => setTheme("light")}>Светлая</button><button type="button" aria-pressed={theme === "dark"} className={theme === "dark" ? "selected" : ""} onClick={() => setTheme("dark")}>Тёмная</button></div></div>{canModerate && <div className="settings-admin"><span className="admin-indicator"/><div><b>Режим администратора</b><small>Права подтверждены хранилищем</small></div></div>}<button className="logout-button" type="button" onClick={logout}>Выйти из аккаунта</button></section></div>}
+      {showSettings && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowSettings(false); }}><section className="modal settings-modal" aria-labelledby="settings-title"><button type="button" className="modal-close" onClick={() => setShowSettings(false)}>Закрыть</button><div className="settings-heading"><span className="settings-mark"><Icon name="settings"/></span><div><h2 id="settings-title">Настройки</h2><p>Настрой приложение под себя</p></div></div><div className="setting-card"><div className="setting-copy"><b>Оформление</b><small>Выбери удобную тему</small></div><div className="theme-switch" role="group" aria-label="Тема оформления"><button type="button" aria-pressed={theme === "light"} className={theme === "light" ? "selected" : ""} onClick={() => setTheme("light")}>Светлая</button><button type="button" aria-pressed={theme === "dark"} className={theme === "dark" ? "selected" : ""} onClick={() => setTheme("dark")}>Тёмная</button></div></div>{canModerate && <button className="settings-admin" type="button" onClick={openAdminPanel}><span className="admin-indicator"/><span className="settings-admin-copy"><b>Админка</b><small>Управление постами и аккаунтами</small></span><span className="settings-admin-open">Открыть →</span></button>}<button className="logout-button" type="button" onClick={logout}>Выйти из аккаунта</button></section></div>}
+
+      {showAdminPanel && canModerate && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowAdminPanel(false); }}><section className="modal admin-panel" aria-labelledby="admin-panel-title" aria-modal="true" role="dialog">
+        <button type="button" className="modal-close" onClick={() => setShowAdminPanel(false)}>Закрыть</button>
+        <div className="admin-panel-heading"><div><span className="admin-eyebrow">УПРАВЛЕНИЕ КЛАССОМ</span><h2 id="admin-panel-title">Админка</h2></div><span className="admin-shield">A</span></div>
+        <div className="admin-tabs" role="tablist" aria-label="Разделы админки">
+          <button type="button" role="tab" aria-selected={adminTab === "posts"} className={adminTab === "posts" ? "admin-tab active" : "admin-tab"} onClick={() => { setAdminTab("posts"); setAdminError(""); }}>Посты <span>{ideas.length}</span></button>
+          <button type="button" role="tab" aria-selected={adminTab === "accounts"} className={adminTab === "accounts" ? "admin-tab active" : "admin-tab"} onClick={() => { setAdminTab("accounts"); void loadClassMembers(); }}>Аккаунты <span>{members.length}</span></button>
+        </div>
+        {adminError && <p className="admin-error" role="alert">{adminError}</p>}
+        {adminTab === "posts" ? <div className="admin-list">
+          {ideas.length ? ideas.map((idea) => <article className="admin-list-row" key={idea.id}>
+            <div className="admin-row-copy"><small>{idea.category} · {idea.author} · {idea.status}</small><b>{idea.title}</b>{idea.details && <small>{idea.details}</small>}</div>
+            <button className="danger-button" type="button" onClick={() => requestPostDeletion(idea)}>Удалить</button>
+          </article>) : <p className="admin-empty">Постов пока нет.</p>}
+        </div> : <div className="admin-list">
+          <p className="admin-explanation">Это аккаунты устройств в общем хранилище. Удаление уберёт их посты и голоса; локальный вход с чужого устройства не удаляется.</p>
+          {membersLoading ? <p className="admin-empty">Загружаю аккаунты…</p> : members.length ? members.map((member) => <article className="admin-list-row" key={member.user_id}>
+            <div className="admin-member-mark">{member.display_name.slice(0, 1).toUpperCase()}</div>
+            <div className="admin-row-copy"><b>{member.display_name}</b><small>{member.post_count} постов · {new Date(member.created_at).toLocaleDateString("ru-RU")}</small></div>
+            <button className="danger-button" type="button" onClick={() => requestAccountDeletion(member)}>Удалить</button>
+          </article>) : <p className="admin-empty">Аккаунтов учеников пока нет.</p>}
+        </div>}
+      </section></div>}
+
+      {pendingAdminDelete && <div className="modal-backdrop confirm-layer" onMouseDown={(event) => { if (event.target === event.currentTarget && !adminActionLoading) setPendingAdminDelete(null); }}><section className="modal confirm-modal" role="dialog" aria-modal="true" aria-labelledby="delete-confirm-title">
+        <button type="button" className="modal-close" disabled={adminActionLoading} onClick={() => setPendingAdminDelete(null)}>Отмена</button>
+        <span className="delete-mark">!</span>
+        <h2 id="delete-confirm-title">{pendingAdminDelete.kind === "account" ? "Удалить аккаунт?" : "Удалить пост?"}</h2>
+        <p><b>{pendingAdminDelete.label}</b></p>
+        <p>{pendingAdminDelete.kind === "account" ? "Вместе с аккаунтом удалятся его посты и голоса. Это действие нельзя отменить." : "Пост и голоса под ним будут удалены без возможности восстановления."}</p>
+        {adminError && <p className="admin-error" role="alert">{adminError}</p>}
+        <button className="danger-confirm-button" type="button" disabled={adminActionLoading} onClick={() => { void confirmAdminDeletion(); }}>{adminActionLoading ? "Удаляю…" : "Удалить"}</button>
+      </section></div>}
 
       {recoveryCodeToShow && <div className="modal-backdrop"><section className="modal recovery-modal" aria-labelledby="recovery-title"><h2 id="recovery-title">Код восстановления</h2><p>Запиши его. Он понадобится, если забудешь пароль.</p><code>{recoveryCodeToShow}</code><button className="primary-button" type="button" onClick={() => setRecoveryCodeToShow("")}>Сохранил, продолжить</button></section></div>}
     </main>
