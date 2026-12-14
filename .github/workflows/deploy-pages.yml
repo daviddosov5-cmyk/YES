@@ -14,7 +14,6 @@ concurrency:
 
 jobs:
   build:
-    if: ${{ vars.NEXT_PUBLIC_SUPABASE_URL != '' && vars.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY != '' }}
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
@@ -29,8 +28,9 @@ jobs:
       - name: Build static website
         run: npm run build
         env:
-          NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
-          NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${{ vars.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY }}
+          # Public browser key only. Never use a service_role or sb_secret key here.
+          NEXT_PUBLIC_SUPABASE_URL: 'https://eytvzsdbusoqawwnkcoc.supabase.co'
+          NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_QEuzUN-pAoerpNkzzpKUkQ_HHWNCweh'
           NEXT_PUBLIC_BASE_PATH: /${{ github.event.repository.name }}
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v4
