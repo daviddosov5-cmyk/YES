@@ -97,6 +97,151 @@ const decks: { subject: string; title: string; cards: Flashcard[] }[] = [
   ] },
 ];
 
+type CardRow = [prompt: string, correct: string, wrongOne: string, wrongTwo: string, explanation: string];
+
+function addCardsToDeck(deckIndex: number, rows: CardRow[]) {
+  const cards = rows.map(([prompt, correct, wrongOne, wrongTwo, explanation], index) => {
+    const choices = [correct, wrongOne, wrongTwo];
+    const shift = index % choices.length;
+    const options = [...choices.slice(shift), ...choices.slice(0, shift)];
+    return { prompt, options, answer: (choices.length - shift) % choices.length, explanation };
+  });
+  decks[deckIndex].cards.push(...cards);
+}
+
+function shuffleCards(cards: Flashcard[]) {
+  const shuffled = [...cards];
+  for (let index = shuffled.length - 1; index > 0; index -= 1) {
+    const swapIndex = Math.floor(Math.random() * (index + 1));
+    [shuffled[index], shuffled[swapIndex]] = [shuffled[swapIndex], shuffled[index]];
+  }
+  return shuffled;
+}
+
+function questionCountLabel(count: number) {
+  const lastTwo = count % 100;
+  const last = count % 10;
+  if (lastTwo >= 11 && lastTwo <= 14) return `${count} вопросов`;
+  if (last === 1) return `${count} вопрос`;
+  if (last >= 2 && last <= 4) return `${count} вопроса`;
+  return `${count} вопросов`;
+}
+
+addCardsToDeck(0, [
+  ["Сократи отношение 14 : 21.", "2 : 3", "3 : 2", "7 : 21", "Раздели оба числа на 7: получатся 2 и 3."],
+  ["45 составляет сколько процентов от 180?", "25%", "40%", "45%", "45 ÷ 180 × 100% = 25%."],
+  ["Найди 35% от 200.", "70", "35", "65", "200 × 0,35 = 70."],
+  ["12 — это сколько процентов от 48?", "25%", "4%", "40%", "12 ÷ 48 × 100% = 25%."],
+  ["Найди число, если 30% от него равны 24.", "80", "72", "90", "24 ÷ 0,3 = 80."],
+  ["Найди x: 6 : 9 = x : 21.", "14", "12", "18", "9 умножили на 7/3, поэтому 6 тоже умножаем на 7/3: x = 14."],
+  ["Раздели 72 в отношении 5 : 7.", "30 и 42", "35 и 37", "24 и 48", "Всего 12 частей; одна часть равна 72 ÷ 12 = 6."],
+  ["4 кг яблок стоят 1200 тг. Сколько стоят 7 кг по той же цене?", "2100 тг", "1800 тг", "2400 тг", "1 кг стоит 300 тг; 7 × 300 = 2100 тг."],
+  ["Три одинаковых насоса наполняют бассейн за 12 часов. За сколько справятся шесть таких насосов?", "6 часов", "24 часа", "9 часов", "Насосов вдвое больше, значит время вдвое меньше."],
+  ["Масштаб карты 1 : 50 000. Какое расстояние на местности соответствует 4 см?", "2 км", "20 км", "200 м", "4 × 50 000 = 200 000 см = 2 км."],
+  ["Какова длина окружности радиуса 7 см?", "14π см", "7π см", "49π см", "Используем формулу C = 2πr: 2π × 7 = 14π."],
+  ["Чему равна длина окружности диаметром 10 см?", "10π см", "20π см", "5π см", "Формула через диаметр: C = πd."],
+  ["Куртка стоила 5000 тг. Скидка — 20%. Сколько она стоит после скидки?", "4000 тг", "4500 тг", "3000 тг", "Скидка 1000 тг, поэтому 5000 − 1000 = 4000 тг."],
+  ["Раздели 42 в отношении 2 : 5.", "12 и 30", "14 и 28", "10 и 32", "Всего 7 частей по 6: 2 × 6 = 12 и 5 × 6 = 30."],
+  ["Запиши десятичную дробь 0,4 в процентах.", "40%", "4%", "400%", "Чтобы перевести дробь в проценты, умножаем на 100."],
+  ["Найди x: 3 : 4 = 15 : x.", "20", "16", "12", "3 увеличили в 5 раз, значит 4 тоже умножаем на 5."],
+  ["Какое число больше: −8 или −2?", "−2", "−8", "Они равны", "На координатной прямой −2 находится правее −8."],
+  ["Вычисли: −8 + 13.", "5", "−21", "21", "Числа разных знаков: 13 − 8 = 5, знак положительный."],
+  ["Вычисли: 7 − (−4).", "11", "3", "−11", "Вычитание отрицательного числа заменяем сложением: 7 + 4."],
+  ["Вычисли: (−3) × (−6).", "18", "−18", "9", "Произведение двух отрицательных чисел положительное."],
+  ["Вычисли: −42 ÷ 6.", "−7", "7", "−8", "Отрицательное число делим на положительное — результат отрицательный."],
+  ["Вычисли: −1,5 + 2,7.", "1,2", "−4,2", "4,2", "Вычитаем модули: 2,7 − 1,5 = 1,2; знак положительный."],
+  ["Вычисли: 2/3 + 1/6.", "5/6", "3/9", "1/2", "2/3 = 4/6, значит 4/6 + 1/6 = 5/6."],
+  ["Вычисли: 3/4 ÷ 1/2.", "3/2", "3/8", "2/3", "Деление на дробь заменяем умножением на обратную: 3/4 × 2."],
+  ["Реши уравнение: x − 8 = 3.", "11", "−5", "5", "Прибавим 8 к обеим частям: x = 3 + 8."],
+  ["Вычисли: −2 × (3 − 5).", "4", "−4", "16", "Сначала скобки: 3 − 5 = −2; затем (−2) × (−2) = 4."],
+  ["Чему равен модуль числа −17?", "17", "−17", "0", "Модуль — расстояние до нуля, оно не бывает отрицательным."],
+  ["Какое число наименьшее: −1,2; 0; 1?", "−1,2", "0", "1", "Наименьшее число находится левее остальных на координатной прямой."],
+  ["Какое число стоит непосредственно справа от −4 на координатной прямой?", "−3", "−5", "4", "При движении вправо числа увеличиваются на единицу."],
+  ["Какое из чисел является рациональным?", "−2,5", "√2", "π", "−2,5 можно записать как дробь −5/2."],
+  ["Найди 5/6 от 36.", "30", "6", "25", "36 ÷ 6 × 5 = 30."],
+  ["Автобус проехал 150 км за 3 часа. Какова его средняя скорость?", "50 км/ч", "45 км/ч", "75 км/ч", "Скорость равна расстоянию, делённому на время: 150 ÷ 3."],
+  ["Найди 80% от 65.", "52", "13", "58", "0,8 × 65 = 52."],
+  ["В классе 30 учеников. 40% пришли в библиотеку. Сколько это учеников?", "12", "18", "15", "30 × 0,4 = 12 учеников."],
+]);
+
+addCardsToDeck(1, [
+  ["Какое слово является вводным в предложении «К счастью, дождь закончился»?", "К счастью", "Дождь", "Закончился", "Сочетание «к счастью» выражает отношение говорящего и отделяется запятой."],
+  ["Какое вводное слово указывает на порядок мыслей?", "Во-первых", "Кажется", "К счастью", "«Во-первых» помогает перечислять мысли по порядку."],
+  ["Где нужна запятая?", "Кажется, поезд уже приехал.", "Кажется поезд, уже приехал.", "Кажется поезд уже, приехал.", "Вводное слово «кажется» отделяется запятой."],
+  ["В каком слове два корня?", "Самолёт", "Подводный", "Лесной", "В слове «самолёт» соединены две основы: сам и лет."],
+  ["Как пишется слово со значением «человек, который водит экскурсии»?", "Экскурсовод", "Экскурсо-вод", "Экскурсавод", "Слово «экскурсовод» пишется слитно с соединительной гласной о."],
+  ["Выбери сложное существительное, связанное с путешествиями.", "Пароход", "Пароходный", "Переплыть", "«Пароход» — существительное с двумя корнями."],
+  ["В каком предложении есть обращение?", "Ребята, начнём экскурсию.", "Ребята начали экскурсию.", "Мы увидели ребят.", "Слово «ребята» называет тех, к кому обращаются, поэтому отделяется запятой."],
+  ["Какое предложение побудительное?", "Откройте, пожалуйста, страницу.", "Страница открыта.", "Кто открыл страницу?", "В побудительном предложении содержится просьба или приказ."],
+  ["Какой знак ставится в конце вопросительного предложения?", "Вопросительный знак", "Точка с запятой", "Двоеточие", "Вопросительное предложение заканчивается знаком вопроса."],
+  ["Какой частью речи является слово «древний»?", "Прилагательное", "Существительное", "Наречие", "«Древний» обозначает признак предмета и отвечает на вопрос какой?"],
+  ["Какое слово — подлежащее в предложении «Семья хранит традиции»?", "Семья", "Хранит", "Традиции", "Семья — подлежащее: именно она выполняет действие хранит."],
+  ["Какое слово является глаголом?", "Путешествовать", "Путешествие", "Путешественник", "«Путешествовать» обозначает действие и отвечает на вопрос что делать?"],
+  ["Какое слово отвечает на вопрос «как?»", "Бережно", "Бережный", "Бережность", "«Бережно» — наречие, оно отвечает на вопрос как?"],
+  ["Как правильно написать: «древне… цивилизация»?", "Древняя цивилизация", "Древний цивилизация", "Древнея цивилизация", "С существительным женского рода «цивилизация» согласуется прилагательное «древняя»."],
+  ["Выбери правильное написание частицы не с глаголом.", "Не забывай", "Незабывай", "Не-забывай", "Частица «не» с глаголами обычно пишется раздельно."],
+  ["Какое предложение сложное?", "Солнце скрылось, и город зажёг огни.", "Город зажёг огни.", "Яркие огни города.", "В предложении две грамматические основы, соединённые союзом «и»."],
+  ["Какой союз соединяет однородные члены в предложении «Мы увидели музеи и парки»?", "И", "Мы", "Увидели", "Союз «и» связывает однородные дополнения «музеи» и «парки»."],
+  ["Какой знак ставится перед союзом в сложном предложении «Стемнело, и зажглись фонари»?", "Запятая", "Апостроф", "Дефис", "Между частями сложносочинённого предложения обычно ставится запятая."],
+  ["Выбери слово с проверяемой безударной гласной: «л…сной».", "Лесной", "Лисной", "Лосной", "Проверочное слово «лес» помогает написать букву е."],
+  ["В каком слове пишется разделительный мягкий знак?", "Семья", "Семя", "Семяна", "В слове «семья» мягкий знак разделяет согласный и гласный звуки."],
+  ["Как правильно: «в течение экскурсии» или «в течении экскурсии»?", "В течение экскурсии", "В течении экскурсии", "В теченье экскурсии", "Предлог «в течение» со значением времени пишется на конце с е."],
+  ["Найди местоимение в предложении «Они посетили музей».", "Они", "Посетили", "Музей", "«Они» указывает на лиц и заменяет существительное."],
+  ["Какое слово является синонимом к слову «смелый»?", "Храбрый", "Тихий", "Узкий", "Слова «смелый» и «храбрый» близки по значению."],
+  ["Выбери антоним к слову «древний».", "Современный", "Старинный", "Прошлый", "«Современный» имеет противоположное значение слову «древний»."],
+  ["Как пишется «по-моему» в значении «я так думаю»?", "Через дефис", "Слитно", "Раздельно", "Наречие «по-моему» пишется через дефис."],
+  ["Какая часть слова стоит после корня?", "Суффикс", "Приставка", "Окончание", "Суффикс находится после корня и перед окончанием."],
+  ["Какое слово образовано приставочным способом от слова «ехать»?", "Приехать", "Поездка", "Езда", "В слове «приехать» к корню добавлена приставка при-."],
+  ["Какой падеж у слова «Астану» в предложении «Мы посетили Астану»?", "Винительный", "Именительный", "Творительный", "Посетили что? Астану — винительный падеж."],
+  ["Какой род у существительного «путешествие»?", "Средний", "Мужской", "Женский", "Существительные на -е обычно относятся к среднему роду; «путешествие» — средний род."],
+  ["Как правильно написать имя и отчество в обращении?", "Здравствуйте, Айгуль Сериковна!", "Здравствуйте Айгуль Сериковна.", "Здравствуйте: Айгуль Сериковна?", "Обращение отделяется запятой; в конце приветствия уместен восклицательный знак."],
+  ["Как называется главная часть грамматической основы, которая отвечает на вопрос «что делает предмет?»", "Сказуемое", "Подлежащее", "Определение", "Сказуемое сообщает, что делает предмет или каков он."],
+  ["Найди подлежащее: «Старый город привлекает туристов».", "Город", "Привлекает", "Туристов", "Подлежащее называет того, кто действует: город привлекает."],
+  ["В какой строке все слова — существительные?", "Река, город, праздник", "Красивый, древний, новый", "Плывёт, строит, празднует", "Река, город и праздник называют предметы или явления."],
+  ["Какое слово пишется с НЕ раздельно?", "Не был", "Небрежный", "Неправда", "С глаголом «был» частица не пишется раздельно."],
+  ["Как правильно оформить прямую речь: мама сказала __ «Мы скоро вернёмся»?", "Двоеточие", "Запятую", "Тире после кавычек", "Перед прямой речью после слов автора ставится двоеточие."],
+  ["Какая форма множественного числа у слова «путешествие»?", "Путешествия", "Путешествии", "Путешествие", "Форма множественного числа в именительном падеже — путешествия."],
+  ["Какой знак ставится в конце повествовательного предложения?", "Точка", "Вопросительный знак", "Двоеточие", "Обычное повествовательное предложение заканчивается точкой."],
+  ["Какой стиль речи чаще используют в учебнике, чтобы объяснять правила и факты?", "Научный", "Разговорный", "Письмо другу", "В учебных объяснениях используют точные термины и сведения — признаки научного стиля."],
+]);
+
+addCardsToDeck(2, [
+  ["Choose the correct form: I ___ got two cousins.", "have", "has", "am", "Use have got with I."],
+  ["Choose the correct form: My parents ___ at home now.", "are", "is", "am", "Parents is plural, so use are."],
+  ["Complete: This is ___ sister. (he)", "his", "him", "he", "The possessive adjective for he is his."],
+  ["Choose the correct pronoun: Anna is my friend. ___ is kind.", "She", "Her", "Hers", "Use the subject pronoun she before the verb."],
+  ["Choose the correct form: We ___ watching a film now.", "are", "is", "be", "Present Continuous uses am/is/are + verb-ing; with we, use are."],
+  ["Complete: Look! The dog ___ in the garden.", "is running", "runs", "run", "Look! signals an action happening now, so use Present Continuous."],
+  ["Choose the correct question: ___ you ever visited a castle?", "Have", "Did", "Are", "Present Perfect questions begin with have/has."],
+  ["Complete: She has never ___ sushi.", "eaten", "ate", "eat", "After has, use the past participle: eaten."],
+  ["Choose the adverb: He plays the piano ___.", "beautifully", "beautiful", "beauty", "An adverb describes how he plays; beautifully is an adverb."],
+  ["Choose the correct sentence about a habit.", "We usually walk to school.", "We are usually walk to school.", "We usually walking to school.", "Use Present Simple for habits; usually often comes before the main verb."],
+  ["Choose the correct form: My brother ___ football on Fridays.", "plays", "play", "is play", "With he/she/it in Present Simple, add -s to most verbs."],
+  ["Choose the frequency adverb meaning 0%.", "Never", "Sometimes", "Usually", "Never means not at any time, or 0% of the time."],
+  ["Complete the plan: We ___ visit the science museum tomorrow.", "are going to", "went to", "have", "Use be going to for a planned future intention."],
+  ["Choose the prediction: I think our team ___ win.", "will", "did", "is", "Will is used for predictions about the future."],
+  ["Complete: They ___ dinner when I called.", "were having", "are having", "have", "An action in progress at a past time uses Past Continuous: were + verb-ing."],
+  ["When I was six, I ___ swim very well.", "could", "can", "must", "Could describes an ability in the past."],
+  ["Choose the regular Past Simple form: They ___ the classroom last week.", "cleaned", "cleans", "cleaning", "For a regular verb, add -ed to make the Past Simple."],
+  ["Complete: She ___ to the library last Saturday.", "went", "goes", "has go", "Go is irregular; its Past Simple form is went."],
+  ["Choose the correct question word: ___ do you live? — In Astana.", "Where", "When", "Who", "Where asks about a place."],
+  ["Choose the comparative form of small.", "Smaller", "Smallest", "More small", "For most short adjectives, add -er to make the comparative."],
+  ["Complete: This is the ___ book in the series.", "most exciting", "more exciting", "excitingest", "Long adjectives usually form the superlative with the most."],
+  ["Choose the correct form: You ___ wear a helmet when you ride a bike.", "should", "shouldn't", "couldn't", "Should gives advice or recommends something."],
+  ["Choose the rule: Students ___ be quiet in the library.", "must", "shouldn't", "could", "Must expresses a strong rule or obligation."],
+  ["Complete: There is ___ milk in the fridge.", "some", "many", "a few", "Milk is uncountable; some is natural in a positive sentence."],
+  ["Choose the question: ___ apples are there?", "How many", "How much", "How often", "Apples are countable, so ask how many."],
+  ["Choose the question: ___ water is in the bottle?", "How much", "How many", "How old", "Water is uncountable, so ask how much."],
+  ["Complete: There aren't ___ chairs in the room.", "any", "some", "much", "Any is commonly used in negative sentences with plural countable nouns."],
+  ["Choose the article: I saw ___ elephant at the zoo.", "an", "a", "the", "Use an before a singular noun that begins with a vowel sound."],
+  ["Choose the plural of child.", "Children", "Childs", "Childes", "Child has the irregular plural form children."],
+  ["Complete: The books are ___ the table.", "on", "at", "between", "On describes something resting on the surface of the table."],
+  ["Choose the preposition: Our English lesson starts ___ Monday.", "on", "in", "at", "Use on with days of the week."],
+  ["Choose the correct first conditional: If it rains, we ___ at home.", "will stay", "stayed", "would stayed", "First conditional: if + Present Simple, will + base verb."],
+  ["Choose the correct form: You ___ finish your homework before playing.", "have to", "has to", "having to", "With you, use have to for an obligation."],
+  ["The box is ___ heavy for me to lift.", "too", "very", "quite", "Too + adjective + to shows that something is more than someone can manage."],
+]);
+
 function Icon({ name }: { name: IconName }) {
   const paths: Record<IconName, React.ReactNode> = {
     home: <><path d="m3 10 9-7 9 7"/><path d="M5 9v11h14V9M9 20v-6h6v6"/></>,
@@ -123,6 +268,7 @@ export default function Home() {
   const [ideas, setIdeas] = useState<Idea[]>([]);
   const [voted, setVoted] = useState<string[]>([]);
   const [activeDeck, setActiveDeck] = useState<number | null>(null);
+  const [shuffledCards, setShuffledCards] = useState<Flashcard[]>([]);
   const [questionIndex, setQuestionIndex] = useState(0);
   const [selectedAnswer, setSelectedAnswer] = useState<number | null>(null);
   const [isCloudAdmin, setIsCloudAdmin] = useState(false);
@@ -434,7 +580,7 @@ export default function Home() {
     setIsAuthenticated(false);
   }
 
-  const currentQuestion = activeDeck === null ? null : decks[activeDeck].cards[questionIndex];
+  const currentQuestion = activeDeck === null ? null : shuffledCards[questionIndex] ?? null;
   const canModerate = isCloudAdmin;
 
   if (!authReady) return <main className="mobile-app auth-loading" aria-label="Загрузка"/>;
@@ -501,7 +647,7 @@ export default function Home() {
         {section === "home" && <>
           <section className="content-section">
             <div className="section-title"><div><b>Повторение</b><small>Выбери набор вопросов</small></div><button onClick={() => setSection("cards")}>Все</button></div>
-            <div className="home-decks">{decks.map((deck, index) => <button className="glass-row" key={deck.title} onClick={() => { setSection("cards"); setActiveDeck(index); setQuestionIndex(0); setSelectedAnswer(null); }}><span className="row-copy"><b>{deck.title}</b><small>{deck.subject} · {deck.cards.length} вопроса</small></span><span className="row-action">Открыть</span></button>)}</div>
+            <div className="home-decks">{decks.map((deck, index) => <button className="glass-row" key={deck.title} onClick={() => { setSection("cards"); setActiveDeck(index); setShuffledCards(shuffleCards(deck.cards)); setQuestionIndex(0); setSelectedAnswer(null); }}><span className="row-copy"><b>{deck.title}</b><small>{deck.subject} · {questionCountLabel(deck.cards.length)}</small></span><span className="row-action">Открыть</span></button>)}</div>
           </section>
           <section className="content-section">
             <div className="section-title"><div><b>Предложения класса</b><small>{ideas.length ? `${ideas.length} предложений` : "Пока пусто"}</small></div><button onClick={() => setSection("ideas")}>Открыть</button></div>
@@ -510,7 +656,7 @@ export default function Home() {
         </>}
 
         {section === "cards" && <section className="content-section">
-          {!currentQuestion ? <div className="home-decks">{decks.map((deck, index) => <button className="glass-row" key={deck.title} onClick={() => { setActiveDeck(index); setQuestionIndex(0); setSelectedAnswer(null); }}><span className="row-copy"><b>{deck.title}</b><small>{deck.subject} · {deck.cards.length} вопроса</small></span><span className="row-action">Начать</span></button>)}</div> : <div className="quiz-panel"><div className="quiz-status">Вопрос {questionIndex + 1} из {decks[activeDeck!].cards.length}<span>{decks[activeDeck!].subject}</span></div><h2>{currentQuestion.prompt}</h2><div className="answer-list">{currentQuestion.options.map((option, index) => <button key={option} disabled={selectedAnswer !== null} className={selectedAnswer === null ? "answer-option" : index === currentQuestion.answer ? "answer-option correct" : selectedAnswer === index ? "answer-option incorrect" : "answer-option"} onClick={() => setSelectedAnswer(index)}><span className="answer-letter">{String.fromCharCode(65 + index)}</span><span>{option}</span>{selectedAnswer !== null && index === currentQuestion.answer && <small>Верный ответ</small>}</button>)}</div>{selectedAnswer !== null && <div className={selectedAnswer === currentQuestion.answer ? "answer-feedback correct-feedback" : "answer-feedback wrong-feedback"}><b>{selectedAnswer === currentQuestion.answer ? "Верно" : "Попробуй запомнить"}</b><p>{currentQuestion.explanation}</p><button onClick={() => { setQuestionIndex((questionIndex + 1) % decks[activeDeck!].cards.length); setSelectedAnswer(null); }}>Следующий вопрос</button></div>}<button className="back-link" onClick={() => { setActiveDeck(null); setSelectedAnswer(null); }}>К наборам</button></div>}
+          {!currentQuestion ? <div className="home-decks">{decks.map((deck, index) => <button className="glass-row" key={deck.title} onClick={() => { setActiveDeck(index); setShuffledCards(shuffleCards(deck.cards)); setQuestionIndex(0); setSelectedAnswer(null); }}><span className="row-copy"><b>{deck.title}</b><small>{deck.subject} · {questionCountLabel(deck.cards.length)}</small></span><span className="row-action">Начать</span></button>)}</div> : <div className="quiz-panel"><div className="quiz-status">Вопрос {questionIndex + 1} из {shuffledCards.length}<span>{decks[activeDeck!].subject}</span></div><h2>{currentQuestion.prompt}</h2><div className="answer-list">{currentQuestion.options.map((option, index) => <button key={option} disabled={selectedAnswer !== null} className={selectedAnswer === null ? "answer-option" : index === currentQuestion.answer ? "answer-option correct" : selectedAnswer === index ? "answer-option incorrect" : "answer-option"} onClick={() => setSelectedAnswer(index)}><span className="answer-letter">{String.fromCharCode(65 + index)}</span><span>{option}</span>{selectedAnswer !== null && index === currentQuestion.answer && <small>Верный ответ</small>}</button>)}</div>{selectedAnswer !== null && <div className={selectedAnswer === currentQuestion.answer ? "answer-feedback correct-feedback" : "answer-feedback wrong-feedback"}><b>{selectedAnswer === currentQuestion.answer ? "Верно" : "Попробуй запомнить"}</b><p>{currentQuestion.explanation}</p><button onClick={() => { if (questionIndex + 1 >= shuffledCards.length) { setShuffledCards(shuffleCards(decks[activeDeck!].cards)); setQuestionIndex(0); } else { setQuestionIndex(questionIndex + 1); } setSelectedAnswer(null); }}>Следующий вопрос</button></div>}<button className="back-link" onClick={() => { setActiveDeck(null); setShuffledCards([]); setSelectedAnswer(null); }}>К наборам</button></div>}
         </section>}
 
         {section === "activities" && <section className="content-section"><EmptyState description="Здесь пока нет идей на 15 минут." onSuggest={() => { setIdeaCategory("15 минутка"); setShowForm(true); }}/></section>}
@@ -530,3 +676,4 @@ export default function Home() {
     </main>
   );
 }
+
