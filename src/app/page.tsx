@@ -381,6 +381,12 @@ export default function Home() {
       }
       if (!user || cancelled) { if (!cancelled) showCloudError(); return; }
 
+      const cloudNickname = nickname.trim().slice(0, 32);
+      if (cloudNickname && user.user_metadata?.class_nickname !== cloudNickname) {
+        const { data: updatedUser, error: nicknameError } = await client.auth.updateUser({ data: { class_nickname: cloudNickname } });
+        if (!nicknameError && updatedUser.user) user = updatedUser.user;
+      }
+
       let { data: remoteRows, error: ideasError } = await client.from("class_ideas")
         .select("id,title,details,category,author_name,status,votes")
         .order("created_at", { ascending: false });
@@ -433,7 +439,7 @@ export default function Home() {
       cancelled = true;
       if (channel) void client.removeChannel(channel);
     };
-  }, [authReady, isAuthenticated]);
+  }, [authReady, isAuthenticated, nickname]);
 
   const pageTitle: Record<Section, string> = {
     home: "Что сегодня?",
@@ -445,7 +451,7 @@ export default function Home() {
   async function saveIdea(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!ideaTitle.trim()) return;
-    const idea: Idea = { id: randomUuid(), title: ideaTitle.trim(), details: ideaDetails.trim(), category: ideaCategory, votes: 0, status: "На проверке", author: nickname || "Ученик" };
+    const idea: Idea = { id: randomUuid(), title: ideaTitle.trim(), details: ideaDetails.trim(), category: ideaCategory, votes: 0, status: "На проверке", author: (nickname || "Ученик").slice(0, 20) };
     const client = getSupabaseClient();
     if (client) {
       if (!cloudReady) { setCloudError("Общее хранилище ещё подключается. Попробуй отправить идею через секунду."); return; }

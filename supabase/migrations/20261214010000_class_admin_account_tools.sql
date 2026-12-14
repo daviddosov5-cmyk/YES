@@ -22,6 +22,7 @@ begin
     select
       u.id,
       coalesce(
+        nullif(u.raw_user_meta_data ->> 'class_nickname', ''),
         (
           select nullif(i.author_name, '')
           from public.class_ideas as i
