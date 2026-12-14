@@ -115,7 +115,6 @@ function EmptyState({ description, onSuggest, illustrate = true }: { description
 export default function Home() {
   const [section, setSection] = useState<Section>("home");
   const [nickname, setNickname] = useState("");
-  const [showProfile, setShowProfile] = useState(false);
   const [showForm, setShowForm] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [ideaTitle, setIdeaTitle] = useState("");
@@ -126,7 +125,6 @@ export default function Home() {
   const [activeDeck, setActiveDeck] = useState<number | null>(null);
   const [questionIndex, setQuestionIndex] = useState(0);
   const [selectedAnswer, setSelectedAnswer] = useState<number | null>(null);
-  const [profileError, setProfileError] = useState("");
   const [isCloudAdmin, setIsCloudAdmin] = useState(false);
   const [cloudReady, setCloudReady] = useState(false);
   const [cloudError, setCloudError] = useState("");
@@ -432,17 +430,8 @@ export default function Home() {
     setAuthMode("login");
     setAuthLogin(account?.login ?? "");
     setAuthPassword("");
-    setShowProfile(false);
+    setShowSettings(false);
     setIsAuthenticated(false);
-  }
-
-  function saveProfile(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const cleanNick = nickname.trim();
-    if (cleanNick.length < 2) { setProfileError("Ник должен быть не короче двух символов."); return; }
-    setNickname(cleanNick);
-    setProfileError("");
-    setShowProfile(false);
   }
 
   const currentQuestion = activeDeck === null ? null : decks[activeDeck].cards[questionIndex];
@@ -493,10 +482,10 @@ export default function Home() {
   return (
     <main className="mobile-app">
       <header className="profile-bar">
-        <button className="identity-button" onClick={() => setShowProfile(true)}>
+        <div className="identity-button">
           <span className="identity-mark">{nickname ? nickname[0].toUpperCase() : "6Б"}</span>
           <span className="identity-copy"><b>{nickname || "Ученик"}</b><small>6 «Б» · Астана</small></span>
-        </button>
+        </div>
         <button className="top-settings" onClick={() => setShowSettings(true)} aria-label="Настройки" title="Настройки"><Icon name="settings"/></button>
       </header>
 
@@ -535,9 +524,7 @@ export default function Home() {
 
       {showForm && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowForm(false); }}><form className="modal" onSubmit={saveIdea}><button type="button" className="modal-close" onClick={() => setShowForm(false)}>Закрыть</button><h2>Предложение</h2><label>Тип<select value={ideaCategory} onChange={(event) => setIdeaCategory(event.target.value)}><option>15 минутка</option><option>Набор карточек</option></select></label><label>Название<input required maxLength={70} value={ideaTitle} onChange={(event) => setIdeaTitle(event.target.value)} placeholder="Например, викторина про Астану"/></label><label>Описание<textarea maxLength={500} value={ideaDetails} onChange={(event) => setIdeaDetails(event.target.value)} placeholder="Коротко опиши идею"/></label><p className="modal-note">Предложение появится после проверки администратором.</p><button className="primary-button" type="submit">Отправить</button></form></div>}
 
-      {showProfile && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowProfile(false); }}><form className="modal" onSubmit={saveProfile}><button type="button" className="modal-close" onClick={() => setShowProfile(false)}>Закрыть</button><h2>Ник</h2><label>Как тебя показывать в приложении?<input maxLength={20} value={nickname} onChange={(event) => { setNickname(event.target.value); setProfileError(""); }} placeholder="Например, Арман"/></label>{profileError && <p className="error-message">{profileError}</p>}<p className="modal-note">Так тебя будут видеть в классе.</p><button className="primary-button" type="submit">Сохранить</button><button className="logout-button" type="button" onClick={logout}>Выйти из аккаунта</button></form></div>}
-
-      {showSettings && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowSettings(false); }}><section className="modal settings-modal" aria-labelledby="settings-title"><button type="button" className="modal-close" onClick={() => setShowSettings(false)}>Закрыть</button><div className="settings-heading"><span className="settings-mark"><Icon name="settings"/></span><div><h2 id="settings-title">Настройки</h2><p>Настрой приложение под себя</p></div></div><div className="setting-card"><div className="setting-copy"><b>Оформление</b><small>Выбери удобную тему</small></div><div className="theme-switch" role="group" aria-label="Тема оформления"><button type="button" aria-pressed={theme === "light"} className={theme === "light" ? "selected" : ""} onClick={() => setTheme("light")}>Светлая</button><button type="button" aria-pressed={theme === "dark"} className={theme === "dark" ? "selected" : ""} onClick={() => setTheme("dark")}>Тёмная</button></div></div>{canModerate && <div className="settings-admin"><span className="admin-indicator"/><div><b>Режим администратора</b><small>Права подтверждены хранилищем</small></div></div>}</section></div>}
+      {showSettings && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowSettings(false); }}><section className="modal settings-modal" aria-labelledby="settings-title"><button type="button" className="modal-close" onClick={() => setShowSettings(false)}>Закрыть</button><div className="settings-heading"><span className="settings-mark"><Icon name="settings"/></span><div><h2 id="settings-title">Настройки</h2><p>Настрой приложение под себя</p></div></div><div className="setting-card"><div className="setting-copy"><b>Оформление</b><small>Выбери удобную тему</small></div><div className="theme-switch" role="group" aria-label="Тема оформления"><button type="button" aria-pressed={theme === "light"} className={theme === "light" ? "selected" : ""} onClick={() => setTheme("light")}>Светлая</button><button type="button" aria-pressed={theme === "dark"} className={theme === "dark" ? "selected" : ""} onClick={() => setTheme("dark")}>Тёмная</button></div></div>{canModerate && <div className="settings-admin"><span className="admin-indicator"/><div><b>Режим администратора</b><small>Права подтверждены хранилищем</small></div></div>}<button className="logout-button" type="button" onClick={logout}>Выйти из аккаунта</button></section></div>}
 
       {recoveryCodeToShow && <div className="modal-backdrop"><section className="modal recovery-modal" aria-labelledby="recovery-title"><h2 id="recovery-title">Код восстановления</h2><p>Запиши его. Он понадобится, если забудешь пароль.</p><code>{recoveryCodeToShow}</code><button className="primary-button" type="button" onClick={() => setRecoveryCodeToShow("")}>Сохранил, продолжить</button></section></div>}
     </main>
