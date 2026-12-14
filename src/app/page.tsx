@@ -4,16 +4,16 @@ import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import { getSupabaseClient, hasSupabaseConfig } from "@/lib/supabase";
 
-type Section = "home" | "cards" | "activities" | "ideas";
-type Idea = { id: string; title: string; details: string; category: string; votes: number; status: string; author: string };
+type Section = "home" | "cards" | "activities" | "ideas" | "profile";
+type Idea = { id: string; title: string; details: string; category: string; votes: number; status: string; author: string; authorId?: string };
 type StoredIdea = Omit<Idea, "id"> & { id?: string };
-type CloudIdea = { id: string; title: string; details: string; category: string; votes: number; status: "pending" | "approved"; author_name: string };
+type CloudIdea = { id: string; title: string; details: string; category: string; votes: number; status: "pending" | "approved"; author_name: string; author_id: string };
 type CloudMember = { user_id: string; display_name: string; created_at: string; post_count: number };
 type AdminTab = "posts" | "accounts";
 type PendingAdminDelete = { kind: "post" | "account"; id: string; label: string };
 const questionsPerPage = 6;
 type Flashcard = { prompt: string; options: string[]; answer: number; explanation: string };
-type IconName = "home" | "cards" | "activities" | "ideas" | "settings";
+type IconName = "home" | "cards" | "activities" | "ideas" | "profile" | "settings";
 type AuthMode = "login" | "register" | "recover";
 type LocalAccount = { login: string; passwordSalt: string; passwordHash: string; recoverySalt: string; recoveryHash: string };
 
@@ -45,7 +45,7 @@ async function hashSecret(secret: string, saltHex: string) {
 }
 
 function fromCloudIdea(idea: CloudIdea): Idea {
-  return { id: idea.id, title: idea.title, details: idea.details, category: idea.category, votes: idea.votes, status: idea.status === "approved" ? "Одобрено" : "На проверке", author: idea.author_name };
+  return { id: idea.id, title: idea.title, details: idea.details, category: idea.category, votes: idea.votes, status: idea.status === "approved" ? "Одобрено" : "На проверке", author: idea.author_name, authorId: idea.author_id };
 }
 
 const decks: { subject: string; title: string; cards: Flashcard[] }[] = [
@@ -256,6 +256,7 @@ function Icon({ name }: { name: IconName }) {
     cards: <><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/></>,
     activities: <><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></>,
     ideas: <><path d="M12 3v18M3 12h18"/><path d="m5.6 5.6 12.8 12.8M18.4 5.6 5.6 18.4"/></>,
+    profile: <><circle cx="12" cy="8" r="3.5"/><path d="M4 20c.7-3.7 3.7-5.5 8-5.5s7.3 1.8 8 5.5"/></>,
     settings: <><circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="8.5"/><path d="M12 1.5v2M12 20.5v2M1.5 12h2M20.5 12h2M4.57 4.57l1.42 1.42M18.01 18.01l1.42 1.42M4.57 19.43l1.42-1.42M18.01 5.99l1.42-1.42"/></>,
   };
   return <svg viewBox="0 0 24 24" aria-hidden="true" className="tab-icon" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">{paths[name]}</svg>;
@@ -268,6 +269,7 @@ function EmptyState({ description, onSuggest, illustrate = true }: { description
 export default function Home() {
   const [section, setSection] = useState<Section>("home");
   const [nickname, setNickname] = useState("");
+  const [currentUserId, setCurrentUserId] = useState("");
   const [showForm, setShowForm] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [showAdminPanel, setShowAdminPanel] = useState(false);
@@ -339,7 +341,11 @@ export default function Home() {
     if (savedTheme === "light" || savedTheme === "dark") setTheme(savedTheme);
   }, []);
 
-  useEffect(() => { if (authReady) localStorage.setItem("class6b-nickname", nickname); }, [authReady, nickname]);
+  useEffect(() => {
+    if (!authReady) return;
+    if (nickname) localStorage.setItem("class6b-nickname", nickname);
+    else localStorage.removeItem("class6b-nickname");
+  }, [authReady, nickname]);
   useEffect(() => { if (authReady) localStorage.setItem("class6b-ideas-v2", JSON.stringify(ideas)); }, [authReady, ideas]);
   useEffect(() => { if (authReady) localStorage.setItem("class6b-votes-v2", JSON.stringify(voted)); }, [authReady, voted]);
   useEffect(() => {
@@ -354,6 +360,36 @@ export default function Home() {
 
     let cancelled = false;
     let channel: ReturnType<typeof client.channel> | null = null;
+    let accountChannel: ReturnType<typeof client.channel> | null = null;
+    let accountCheckTimer: ReturnType<typeof setInterval> | null = null;
+    let accountWasDeleted = false;
+    let targetCloudUserId = localStorage.getItem("class6b-cloud-user-v1");
+    const clearDeletedAccount = async () => {
+      if (cancelled || accountWasDeleted) return;
+      accountWasDeleted = true;
+      if (targetCloudUserId) await client.from("class_account_events").delete().eq("user_id", targetCloudUserId);
+      await client.auth.signOut({ scope: "local" });
+      ["class6b-account-v1", "class6b-session-v1", "class6b-nickname", "class6b-cloud-user-v1", "class6b-ideas-v2", "class6b-votes-v2"].forEach((key) => localStorage.removeItem(key));
+      localIdeasRef.current = [];
+      setAccount(null);
+      setNickname("");
+      setCurrentUserId("");
+      setIdeas([]);
+      setVoted([]);
+      setIsAuthenticated(false);
+      setIsCloudAdmin(false);
+      setCloudReady(false);
+      setCloudError("");
+      setAuthMode("register");
+      setAuthLogin("");
+      setAuthPassword("");
+      setAuthNotice("Аккаунт удалён. Ник и вход на этом устройстве очищены — можно зарегистрироваться заново.");
+      setSection("home");
+      setShowSettings(false);
+      setShowAdminPanel(false);
+    };
+    const isDeletedUserError = (error: { status?: number; code?: string; message?: string }) =>
+      error.code === "user_not_found" || error.status === 404 || /user.*(not found|does not exist)/i.test(error.message ?? "");
     const showCloudError = () => {
       if (!cancelled) {
         setCloudReady(false);
@@ -362,7 +398,7 @@ export default function Home() {
     };
     const refreshIdeas = async () => {
       const { data, error } = await client.from("class_ideas")
-        .select("id,title,details,category,author_name,status,votes")
+        .select("id,title,details,category,author_name,status,votes,author_id")
         .order("created_at", { ascending: false });
       if (error) { showCloudError(); return; }
       if (!cancelled) setIdeas(((data ?? []) as CloudIdea[]).map(fromCloudIdea));
@@ -373,13 +409,27 @@ export default function Home() {
       const { data: sessionData, error: sessionError } = await client.auth.getSession();
       if (sessionError) { showCloudError(); return; }
 
+      const knownUserId = localStorage.getItem("class6b-cloud-user-v1");
       let user = sessionData.session?.user ?? null;
+      if (!user && knownUserId) { clearDeletedAccount(); return; }
       if (!user) {
         const { data, error } = await client.auth.signInAnonymously();
         if (error) { showCloudError(); return; }
         user = data.user;
       }
       if (!user || cancelled) { if (!cancelled) showCloudError(); return; }
+
+      const { data: verifiedUser, error: verificationError } = await client.auth.getUser();
+      if (verificationError) {
+        if (isDeletedUserError(verificationError)) clearDeletedAccount();
+        else showCloudError();
+        return;
+      }
+      if (!verifiedUser.user || (knownUserId && knownUserId !== verifiedUser.user.id)) { clearDeletedAccount(); return; }
+      user = verifiedUser.user;
+      targetCloudUserId = user.id;
+      localStorage.setItem("class6b-cloud-user-v1", user.id);
+      setCurrentUserId(user.id);
 
       const cloudNickname = nickname.trim().slice(0, 32);
       if (cloudNickname && user.user_metadata?.class_nickname !== cloudNickname) {
@@ -388,7 +438,7 @@ export default function Home() {
       }
 
       let { data: remoteRows, error: ideasError } = await client.from("class_ideas")
-        .select("id,title,details,category,author_name,status,votes")
+        .select("id,title,details,category,author_name,status,votes,author_id")
         .order("created_at", { ascending: false });
       if (ideasError) { showCloudError(); return; }
 
@@ -410,7 +460,7 @@ export default function Home() {
         );
         if (error) { showCloudError(); return; }
         const refreshed = await client.from("class_ideas")
-          .select("id,title,details,category,author_name,status,votes")
+          .select("id,title,details,category,author_name,status,votes,author_id")
           .order("created_at", { ascending: false });
         if (refreshed.error) { showCloudError(); return; }
         remoteRows = refreshed.data;
@@ -432,12 +482,23 @@ export default function Home() {
       channel = client.channel("class-ideas-live")
         .on("postgres_changes", { event: "*", schema: "public", table: "class_ideas" }, () => { void refreshIdeas(); })
         .subscribe();
+      accountChannel = client.channel("class-account-events")
+        .on("postgres_changes", { event: "INSERT", schema: "public", table: "class_account_events", filter: `user_id=eq.${user.id}` }, () => { void clearDeletedAccount(); })
+        .subscribe();
+      accountCheckTimer = setInterval(() => {
+        void client.auth.getUser().then(({ data, error }) => {
+          if (error && isDeletedUserError(error)) clearDeletedAccount();
+          else if (!error && data.user?.id !== user?.id) clearDeletedAccount();
+        });
+      }, 30_000);
     };
 
     void connectCloud();
     return () => {
       cancelled = true;
+      if (accountCheckTimer) clearInterval(accountCheckTimer);
       if (channel) void client.removeChannel(channel);
+      if (accountChannel) void client.removeChannel(accountChannel);
     };
   }, [authReady, isAuthenticated, nickname]);
 
@@ -446,6 +507,7 @@ export default function Home() {
     cards: "Карточки",
     activities: "15 минут",
     ideas: "Идеи класса",
+    profile: "Мой профиль",
   };
 
   async function saveIdea(event: React.FormEvent<HTMLFormElement>) {
@@ -464,7 +526,7 @@ export default function Home() {
         category: idea.category,
         author_name: idea.author,
         author_id: userData.user.id,
-      }).select("id,title,details,category,author_name,status,votes").single();
+      }).select("id,title,details,category,author_name,status,votes,author_id").single();
       if (error || !data) { setCloudError("Не удалось сохранить идею в общее хранилище. Попробуй ещё раз."); return; }
       setIdeas((current) => [fromCloudIdea(data as CloudIdea), ...current.filter((item) => item.id !== idea.id)]);
     } else {
@@ -582,7 +644,7 @@ export default function Home() {
           setAdminError("Не удалось удалить аккаунт. Возможно, это администратор или SQL‑настройка ещё не применена.");
         } else {
           setMembers((current) => current.filter((member) => member.user_id !== target.id));
-          const refreshed = await client.from("class_ideas").select("id,title,details,category,author_name,status,votes").order("created_at", { ascending: false });
+          const refreshed = await client.from("class_ideas").select("id,title,details,category,author_name,status,votes,author_id").order("created_at", { ascending: false });
           if (!refreshed.error) setIdeas(((refreshed.data ?? []) as CloudIdea[]).map(fromCloudIdea));
           setPendingAdminDelete(null);
         }
@@ -672,6 +734,8 @@ export default function Home() {
   const quizQuestions = activeDeck === null ? [] : shuffledCards.slice(questionIndex, questionIndex + questionsPerPage);
   const answeredInBatch = quizQuestions.filter((_, index) => selectedAnswers[questionIndex + index] !== undefined).length;
   const fifteenMinuteIdeas = ideas.filter(isFifteenMinuteIdea);
+  const myIdeas = ideas.filter((idea) => currentUserId ? idea.authorId === currentUserId : idea.author === nickname);
+  const reputation = myIdeas.reduce((total, idea) => total + idea.votes, 0);
   const canModerate = isCloudAdmin;
 
   if (!authReady) return <main className="mobile-app auth-loading" aria-label="Загрузка"/>;
@@ -728,7 +792,7 @@ export default function Home() {
 
       <section className="accent-heading">
         {pageTitle[section] && <h1>{pageTitle[section]}</h1>}
-        <p>{section === "home" ? "Карточки, короткие игры и идеи" : section === "cards" ? "Выбери тему и проверь себя" : section === "activities" ? "Игры без телефона и подготовки" : "Предложения от ребят"}</p>
+        <p>{section === "home" ? "Карточки, короткие игры и идеи" : section === "cards" ? "Выбери тему и проверь себя" : section === "activities" ? "Игры без телефона и подготовки" : section === "ideas" ? "Предложения от ребят" : "Твои предложения и поддержка класса"}</p>
       </section>
 
       <div className="screen-content" key={section}>
@@ -806,10 +870,20 @@ export default function Home() {
         {section === "activities" && <section className="content-section"><div className="section-title"><div><b>Идеи на 15 минут</b><small>{fifteenMinuteIdeas.length ? "Выбирайте и поддерживайте идеи" : "Предложи короткую игру для класса"}</small></div><button onClick={() => { setIdeaCategory("15 минутка"); setShowForm(true); }}>Предложить идею</button></div>{fifteenMinuteIdeas.length ? <div className="idea-list">{fifteenMinuteIdeas.map(renderIdeaCard)}</div> : <EmptyState description="Добавь короткую игру или занятие для класса." onSuggest={() => { setIdeaCategory("15 минутка"); setShowForm(true); }}/>}</section>}
 
         {section === "ideas" && <section className="content-section"><div className="section-title"><div><b>Идеи класса</b><small>Голосуйте за то, что добавить</small></div><button onClick={() => setShowForm(true)}>Предложить идею</button></div>{ideas.length ? <div className="idea-list">{ideas.map(renderIdeaCard)}</div> : <EmptyState description="Предложи игру или тему для карточек." onSuggest={() => setShowForm(true)}/>}</section>}
+
+        {section === "profile" && <section className="content-section profile-section">
+          <div className="profile-summary">
+            <div className="profile-person"><span className="profile-avatar">{nickname ? nickname.trim()[0]?.toUpperCase() : "У"}</span><div><b>{nickname || "Ученик"}</b><small>6 «Б» · Астана</small></div></div>
+            <div className="profile-stats"><div><b>{myIdeas.length}</b><small>предложений</small></div><div><b>{reputation}</b><small>репутация</small></div></div>
+            <p>Репутация — сумма голосов на твоих предложениях.</p>
+          </div>
+          <div className="section-title"><div><b>Мои предложения</b><small>Все идеи, которые ты отправил</small></div><button onClick={() => setShowForm(true)}>Добавить</button></div>
+          {myIdeas.length ? <div className="idea-list">{myIdeas.map((idea) => <article className="idea-row profile-idea-row" key={idea.id}><div className="row-copy"><small>{idea.category}</small><b>{idea.title}</b>{idea.details && <small>{idea.details}</small>}<small className="idea-status">{idea.status}</small></div><span className="profile-votes">{idea.votes}<small>голосов</small></span></article>)}</div> : <EmptyState description="Когда отправишь идею, она появится здесь вместе с поддержкой класса." onSuggest={() => { setIdeaCategory("15 минутка"); setShowForm(true); }} illustrate={false}/>}
+        </section>}
       </div>
 
       <nav className="bottom-nav" aria-label="Разделы сайта">
-        {([ ["home", "Главная"], ["cards", "Карточки"], ["activities", "15 минут"], ["ideas", "Идеи"] ] as [Section, string][]).map(([key, label]) => <button key={key} className={section === key ? "bottom-tab active" : "bottom-tab"} onClick={() => setSection(key)}><Icon name={key === "home" ? "home" : key === "cards" ? "cards" : key === "activities" ? "activities" : "ideas"}/><span>{label}</span></button>)}
+        {([ ["home", "Главная"], ["cards", "Карточки"], ["activities", "15 минут"], ["ideas", "Идеи"], ["profile", "Профиль"] ] as [Section, string][]).map(([key, label]) => <button key={key} className={section === key ? "bottom-tab active" : "bottom-tab"} onClick={() => setSection(key)}><Icon name={key === "home" ? "home" : key === "cards" ? "cards" : key === "activities" ? "activities" : key === "ideas" ? "ideas" : "profile"}/><span>{label}</span></button>)}
       </nav>
 
       {showForm && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowForm(false); }}><form className="modal" onSubmit={saveIdea}><button type="button" className="modal-close" onClick={() => setShowForm(false)}>Закрыть</button><h2>Предложение</h2><label>Тип<select value={ideaCategory} onChange={(event) => setIdeaCategory(event.target.value)}><option>15 минутка</option><option>Набор карточек</option></select></label><label>Название<input required maxLength={70} value={ideaTitle} onChange={(event) => setIdeaTitle(event.target.value)} placeholder="Например, викторина про Астану"/></label><label>Описание<textarea maxLength={500} value={ideaDetails} onChange={(event) => setIdeaDetails(event.target.value)} placeholder="Коротко опиши идею"/></label><p className="modal-note">Предложение появится после проверки администратором.</p><button className="primary-button" type="submit">Отправить</button></form></div>}
