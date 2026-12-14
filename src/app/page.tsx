@@ -127,6 +127,10 @@ function questionCountLabel(count: number) {
   return `${count} вопросов`;
 }
 
+function isFifteenMinuteIdea(idea: Idea) {
+  return idea.category.trim().toLocaleLowerCase("ru-RU").replace(/[ё]/g, "е") === "15 минутка";
+}
+
 addCardsToDeck(0, [
   ["Сократи отношение 14 : 21.", "2 : 3", "3 : 2", "7 : 21", "Раздели оба числа на 7: получатся 2 и 3."],
   ["45 составляет сколько процентов от 180?", "25%", "40%", "45%", "45 ÷ 180 × 100% = 25%."],
@@ -421,7 +425,7 @@ export default function Home() {
   }, [authReady, isAuthenticated]);
 
   const pageTitle: Record<Section, string> = {
-    home: "Класс 6 «Б»",
+    home: "",
     cards: "Карточки",
     activities: "15 минут",
     ideas: "Идеи класса",
@@ -454,7 +458,7 @@ export default function Home() {
     setIdeaDetails("");
     setIdeaCategory("15 минутка");
     setShowForm(false);
-    setSection("ideas");
+    setSection(idea.category === "15 минутка" ? "activities" : "ideas");
   }
 
   async function toggleVote(ideaId: string) {
@@ -505,6 +509,10 @@ export default function Home() {
     }
     setIdeas((current) => current.filter((idea) => idea.id !== ideaId));
     setCloudError("");
+  }
+
+  function renderIdeaCard(idea: Idea) {
+    return <article className="idea-row" key={idea.id}><div className="row-copy"><small>{idea.category} · {idea.author}</small><b>{idea.title}</b>{idea.details && <small>{idea.details}</small>}<small className="idea-status">{idea.status}</small></div>{canModerate && idea.status === "На проверке" ? <div className="moderation-actions"><button onClick={() => { void moderateIdea(idea.id); }}>Одобрить</button><button onClick={() => { void removeIdea(idea.id); }}>Убрать</button></div> : <button className={voted.includes(idea.id) ? "vote-button voted" : "vote-button"} onClick={() => { void toggleVote(idea.id); }}>{voted.includes(idea.id) ? "Поддержано" : "Поддержать"} · {idea.votes}</button>}</article>;
   }
 
   async function submitAuth(event: React.FormEvent<HTMLFormElement>) {
@@ -581,6 +589,7 @@ export default function Home() {
   }
 
   const currentQuestion = activeDeck === null ? null : shuffledCards[questionIndex] ?? null;
+  const fifteenMinuteIdeas = ideas.filter(isFifteenMinuteIdea);
   const canModerate = isCloudAdmin;
 
   if (!authReady) return <main className="mobile-app auth-loading" aria-label="Загрузка"/>;
@@ -630,14 +639,14 @@ export default function Home() {
       <header className="profile-bar">
         <div className="identity-button">
           <span className="identity-mark">{nickname ? nickname[0].toUpperCase() : "6Б"}</span>
-          <span className="identity-copy"><b>{nickname || "Ученик"}</b><small>6 «Б» · Астана</small></span>
+          <span className="identity-copy"><b>{nickname || "Ученик"}</b></span>
         </div>
         <button className="top-settings" onClick={() => setShowSettings(true)} aria-label="Настройки" title="Настройки"><Icon name="settings"/></button>
       </header>
 
       <section className="accent-heading">
         <div className="heading-overline">КЛАССНЫЙ ПОРТАЛ</div>
-        <h1>{pageTitle[section]}</h1>
+        {pageTitle[section] && <h1>{pageTitle[section]}</h1>}
         <p>{section === "home" ? "Карточки и идеи для нашего класса" : section === "cards" ? "Выбери тему и проверь себя" : section === "activities" ? "Игры без телефона и подготовки" : "Предложения от ребят"}</p>
       </section>
 
@@ -659,9 +668,9 @@ export default function Home() {
           {!currentQuestion ? <div className="home-decks">{decks.map((deck, index) => <button className="glass-row" key={deck.title} onClick={() => { setActiveDeck(index); setShuffledCards(shuffleCards(deck.cards)); setQuestionIndex(0); setSelectedAnswer(null); }}><span className="row-copy"><b>{deck.title}</b><small>{deck.subject} · {questionCountLabel(deck.cards.length)}</small></span><span className="row-action">Начать</span></button>)}</div> : <div className="quiz-panel"><div className="quiz-status">Вопрос {questionIndex + 1} из {shuffledCards.length}<span>{decks[activeDeck!].subject}</span></div><h2>{currentQuestion.prompt}</h2><div className="answer-list">{currentQuestion.options.map((option, index) => <button key={option} disabled={selectedAnswer !== null} className={selectedAnswer === null ? "answer-option" : index === currentQuestion.answer ? "answer-option correct" : selectedAnswer === index ? "answer-option incorrect" : "answer-option"} onClick={() => setSelectedAnswer(index)}><span className="answer-letter">{String.fromCharCode(65 + index)}</span><span>{option}</span>{selectedAnswer !== null && index === currentQuestion.answer && <small>Верный ответ</small>}</button>)}</div>{selectedAnswer !== null && <div className={selectedAnswer === currentQuestion.answer ? "answer-feedback correct-feedback" : "answer-feedback wrong-feedback"}><b>{selectedAnswer === currentQuestion.answer ? "Верно" : "Попробуй запомнить"}</b><p>{currentQuestion.explanation}</p><button onClick={() => { if (questionIndex + 1 >= shuffledCards.length) { setShuffledCards(shuffleCards(decks[activeDeck!].cards)); setQuestionIndex(0); } else { setQuestionIndex(questionIndex + 1); } setSelectedAnswer(null); }}>Следующий вопрос</button></div>}<button className="back-link" onClick={() => { setActiveDeck(null); setShuffledCards([]); setSelectedAnswer(null); }}>К наборам</button></div>}
         </section>}
 
-        {section === "activities" && <section className="content-section"><EmptyState description="Здесь пока нет идей на 15 минут." onSuggest={() => { setIdeaCategory("15 минутка"); setShowForm(true); }}/></section>}
+        {section === "activities" && <section className="content-section"><div className="section-title"><div><b>Идеи на 15 минут</b><small>{fifteenMinuteIdeas.length ? "Выбирайте и поддерживайте идеи" : "Предложи короткую игру для класса"}</small></div><button onClick={() => { setIdeaCategory("15 минутка"); setShowForm(true); }}>Предложить идею</button></div>{fifteenMinuteIdeas.length ? <div className="idea-list">{fifteenMinuteIdeas.map(renderIdeaCard)}</div> : <EmptyState description="Добавь короткую игру или занятие для класса." onSuggest={() => { setIdeaCategory("15 минутка"); setShowForm(true); }}/>}</section>}
 
-        {section === "ideas" && <section className="content-section"><div className="section-title"><div><b>Идеи 6 «Б»</b><small>Голосуйте за то, что добавить</small></div><button onClick={() => setShowForm(true)}>Предложить идею</button></div>{ideas.length ? <div className="idea-list">{ideas.map((idea) => <article className="idea-row" key={idea.id}><div className="row-copy"><small>{idea.category} · {idea.author}</small><b>{idea.title}</b>{idea.details && <small>{idea.details}</small>}<small className="idea-status">{idea.status}</small></div>{canModerate && idea.status === "На проверке" ? <div className="moderation-actions"><button onClick={() => { void moderateIdea(idea.id); }}>Одобрить</button><button onClick={() => { void removeIdea(idea.id); }}>Убрать</button></div> : <button className={voted.includes(idea.id) ? "vote-button voted" : "vote-button"} onClick={() => { void toggleVote(idea.id); }}>{voted.includes(idea.id) ? "Поддержано" : "Поддержать"} · {idea.votes}</button>}</article>)}</div> : <EmptyState description="Предложи игру или тему для карточек." onSuggest={() => setShowForm(true)}/>}</section>}
+        {section === "ideas" && <section className="content-section"><div className="section-title"><div><b>Идеи класса</b><small>Голосуйте за то, что добавить</small></div><button onClick={() => setShowForm(true)}>Предложить идею</button></div>{ideas.length ? <div className="idea-list">{ideas.map(renderIdeaCard)}</div> : <EmptyState description="Предложи игру или тему для карточек." onSuggest={() => setShowForm(true)}/>}</section>}
       </div>
 
       <nav className="bottom-nav" aria-label="Разделы сайта">
