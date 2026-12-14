@@ -362,13 +362,17 @@ export default function Home() {
     let channel: ReturnType<typeof client.channel> | null = null;
     let accountChannel: ReturnType<typeof client.channel> | null = null;
     let accountCheckTimer: ReturnType<typeof setInterval> | null = null;
+    let verifyCloudUser: (() => void) | null = null;
     let accountWasDeleted = false;
     let targetCloudUserId = localStorage.getItem("class6b-cloud-user-v1");
     const clearDeletedAccount = async () => {
       if (cancelled || accountWasDeleted) return;
       accountWasDeleted = true;
-      if (targetCloudUserId) await client.from("class_account_events").delete().eq("user_id", targetCloudUserId);
-      await client.auth.signOut({ scope: "local" });
+      const eventCleanup = targetCloudUserId
+        ? client.from("class_account_events").delete().eq("user_id", targetCloudUserId).then(() => undefined, () => undefined)
+        : Promise.resolve();
+      await Promise.race([eventCleanup, new Promise<void>((resolve) => setTimeout(resolve, 1200))]);
+      try { await client.auth.signOut({ scope: "local" }); } catch { /* Clear this device even if Supabase is unreachable. */ }
       ["class6b-account-v1", "class6b-session-v1", "class6b-nickname", "class6b-cloud-user-v1", "class6b-ideas-v2", "class6b-votes-v2"].forEach((key) => localStorage.removeItem(key));
       localIdeasRef.current = [];
       setAccount(null);
@@ -479,24 +483,33 @@ export default function Home() {
       setVoted((voteRows ?? []).map((vote) => vote.idea_id as string));
       setIsCloudAdmin(Boolean(adminResult));
       setCloudReady(true);
+      const connectedUserId = user.id;
       channel = client.channel("class-ideas-live")
         .on("postgres_changes", { event: "*", schema: "public", table: "class_ideas" }, () => { void refreshIdeas(); })
         .subscribe();
       accountChannel = client.channel("class-account-events")
-        .on("postgres_changes", { event: "INSERT", schema: "public", table: "class_account_events", filter: `user_id=eq.${user.id}` }, () => { void clearDeletedAccount(); })
+        .on("postgres_changes", { event: "INSERT", schema: "public", table: "class_account_events", filter: `user_id=eq.${connectedUserId}` }, () => { void clearDeletedAccount(); })
         .subscribe();
-      accountCheckTimer = setInterval(() => {
+      const checkDeletedAccount = () => {
         void client.auth.getUser().then(({ data, error }) => {
           if (error && isDeletedUserError(error)) clearDeletedAccount();
-          else if (!error && data.user?.id !== user?.id) clearDeletedAccount();
+          else if (!error && data.user?.id !== connectedUserId) clearDeletedAccount();
         });
-      }, 30_000);
+      };
+      verifyCloudUser = checkDeletedAccount;
+      accountCheckTimer = setInterval(checkDeletedAccount, 30_000);
+      window.addEventListener("focus", checkDeletedAccount);
+      window.addEventListener("online", checkDeletedAccount);
     };
 
     void connectCloud();
     return () => {
       cancelled = true;
       if (accountCheckTimer) clearInterval(accountCheckTimer);
+      if (verifyCloudUser) {
+        window.removeEventListener("focus", verifyCloudUser);
+        window.removeEventListener("online", verifyCloudUser);
+      }
       if (channel) void client.removeChannel(channel);
       if (accountChannel) void client.removeChannel(accountChannel);
     };
