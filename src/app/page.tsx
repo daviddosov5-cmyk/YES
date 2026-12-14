@@ -13,12 +13,32 @@ type AdminTab = "posts" | "accounts";
 type PendingAdminDelete = { kind: "post" | "account"; id: string; label: string };
 const questionsPerPage = 6;
 type Flashcard = { prompt: string; options: string[]; answer: number; explanation: string };
+type CardRank = { name: string; minPoints: number; nextRank: { name: string; minPoints: number } | null };
 type IconName = "home" | "cards" | "activities" | "ideas" | "profile" | "settings";
 type AuthMode = "login" | "register" | "recover";
 type LocalAccount = { login: string; passwordSalt: string; passwordHash: string; recoverySalt: string; recoveryHash: string };
 
 const publicBasePath = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
 const publicAsset = (path: string) => `${publicBasePath}${path}`;
+const cardRanks = [
+  { name: "Новичок", minPoints: 0 },
+  { name: "Искатель", minPoints: 10 },
+  { name: "Знаток", minPoints: 25 },
+  { name: "Эрудит", minPoints: 50 },
+  { name: "Мастер", minPoints: 100 },
+  { name: "Легенда", minPoints: 200 },
+];
+
+function getCardRank(points: number): CardRank {
+  let levelIndex = 0;
+  for (let index = 1; index < cardRanks.length; index += 1) {
+    if (points < cardRanks[index].minPoints) break;
+    levelIndex = index;
+  }
+  const current = cardRanks[levelIndex];
+  const next = cardRanks[levelIndex + 1] ?? null;
+  return { name: current.name, minPoints: current.minPoints, nextRank: next };
+}
 
 function randomHex(byteCount: number) {
   return Array.from(crypto.getRandomValues(new Uint8Array(byteCount)), (byte) => byte.toString(16).padStart(2, "0")).join("");
@@ -288,10 +308,12 @@ export default function Home() {
   const [shuffledCards, setShuffledCards] = useState<Flashcard[]>([]);
   const [questionIndex, setQuestionIndex] = useState(0);
   const [selectedAnswers, setSelectedAnswers] = useState<Record<number, number>>({});
+  const [cardPoints, setCardPoints] = useState(0);
   const [isCloudAdmin, setIsCloudAdmin] = useState(false);
   const [cloudReady, setCloudReady] = useState(false);
   const [cloudError, setCloudError] = useState("");
   const localIdeasRef = useRef<Idea[]>([]);
+  const scoredQuestionIndexes = useRef(new Set<number>());
   const [theme, setTheme] = useState<"light" | "dark">("light");
   const [authReady, setAuthReady] = useState(false);
   const [account, setAccount] = useState<LocalAccount | null>(null);
@@ -309,6 +331,8 @@ export default function Home() {
     const storedNick = localStorage.getItem("class6b-nickname");
     const storedIdeas = localStorage.getItem("class6b-ideas-v2");
     const storedVotes = localStorage.getItem("class6b-votes-v2");
+    const storedCardPoints = Number(localStorage.getItem("class6b-card-points-v1") ?? "0");
+    if (Number.isFinite(storedCardPoints)) setCardPoints(Math.trunc(storedCardPoints));
     if (storedNick) setNickname(storedNick);
     let restoredIdeas: Idea[] = [];
     try {
@@ -348,6 +372,7 @@ export default function Home() {
   }, [authReady, nickname]);
   useEffect(() => { if (authReady) localStorage.setItem("class6b-ideas-v2", JSON.stringify(ideas)); }, [authReady, ideas]);
   useEffect(() => { if (authReady) localStorage.setItem("class6b-votes-v2", JSON.stringify(voted)); }, [authReady, voted]);
+  useEffect(() => { if (authReady) localStorage.setItem("class6b-card-points-v1", String(cardPoints)); }, [authReady, cardPoints]);
   useEffect(() => {
     if (!authReady) return;
     document.documentElement.dataset.theme = theme;
@@ -373,13 +398,14 @@ export default function Home() {
         : Promise.resolve();
       await Promise.race([eventCleanup, new Promise<void>((resolve) => setTimeout(resolve, 1200))]);
       try { await client.auth.signOut({ scope: "local" }); } catch { /* Clear this device even if Supabase is unreachable. */ }
-      ["class6b-account-v1", "class6b-session-v1", "class6b-nickname", "class6b-cloud-user-v1", "class6b-ideas-v2", "class6b-votes-v2"].forEach((key) => localStorage.removeItem(key));
+      ["class6b-account-v1", "class6b-session-v1", "class6b-nickname", "class6b-cloud-user-v1", "class6b-ideas-v2", "class6b-votes-v2", "class6b-card-points-v1"].forEach((key) => localStorage.removeItem(key));
       localIdeasRef.current = [];
       setAccount(null);
       setNickname("");
       setCurrentUserId("");
       setIdeas([]);
       setVoted([]);
+      setCardPoints(0);
       setIsAuthenticated(false);
       setIsCloudAdmin(false);
       setCloudReady(false);
@@ -749,6 +775,10 @@ export default function Home() {
   const fifteenMinuteIdeas = ideas.filter(isFifteenMinuteIdea);
   const myIdeas = ideas.filter((idea) => currentUserId ? idea.authorId === currentUserId : idea.author === nickname);
   const reputation = myIdeas.reduce((total, idea) => total + idea.votes, 0);
+  const cardRank = getCardRank(cardPoints);
+  const cardRankProgress = cardRank.nextRank
+    ? Math.max(0, Math.min(100, ((cardPoints - cardRank.minPoints) / (cardRank.nextRank.minPoints - cardRank.minPoints)) * 100))
+    : 100;
   const canModerate = isCloudAdmin;
 
   if (!authReady) return <main className="mobile-app auth-loading" aria-label="Загрузка"/>;
@@ -814,7 +844,7 @@ export default function Home() {
         {section === "home" && <>
           <section className="content-section">
             <div className="section-title"><div><b>Повторение</b><small>Выбери набор вопросов</small></div><button onClick={() => setSection("cards")}>Все</button></div>
-            <div className="home-decks">{decks.map((deck, index) => <button className="glass-row" key={deck.title} onClick={() => { setSection("cards"); setActiveDeck(index); setShuffledCards(shuffleCards(deck.cards)); setQuestionIndex(0); setSelectedAnswers({}); }}><span className="row-copy"><b>{deck.title}</b><small>{deck.subject} · {questionCountLabel(deck.cards.length)}</small></span><span className="row-action">Открыть</span></button>)}</div>
+            <div className="home-decks">{decks.map((deck, index) => <button className="glass-row" key={deck.title} onClick={() => { scoredQuestionIndexes.current = new Set(); setSection("cards"); setActiveDeck(index); setShuffledCards(shuffleCards(deck.cards)); setQuestionIndex(0); setSelectedAnswers({}); }}><span className="row-copy"><b>{deck.title}</b><small>{deck.subject} · {questionCountLabel(deck.cards.length)}</small></span><span className="row-action">Открыть</span></button>)}</div>
           </section>
           <section className="content-section">
             <div className="section-title"><div><b>Предложения класса</b><small>{ideas.length ? `${ideas.length} предложений` : "Пока пусто"}</small></div><button onClick={() => setSection("ideas")}>Открыть</button></div>
@@ -824,17 +854,25 @@ export default function Home() {
 
         {section === "cards" && <section className="content-section">
           {!currentQuestion ? (
-            <div className="home-decks">
-              {decks.map((deck, index) => <button className="glass-row" key={deck.title} onClick={() => { setActiveDeck(index); setShuffledCards(shuffleCards(deck.cards)); setQuestionIndex(0); setSelectedAnswers({}); }}>
-                <span className="row-copy"><b>{deck.title}</b><small>{deck.subject} · {questionCountLabel(deck.cards.length)}</small></span>
-                <span className="row-action">Начать</span>
-              </button>)}
-            </div>
+            <>
+              <div className="card-rank-card">
+                <div className="card-rank-heading"><div><small>Звание за карточки</small><b>{cardRank.name}</b></div><span>Счёт: {cardPoints}</span></div>
+                {cardRank.nextRank && <><div className="rank-progress-track"><span style={{ width: `${cardRankProgress}%` }}/></div><small className="rank-next-label">До звания «{cardRank.nextRank.name}» — {Math.max(0, cardRank.nextRank.minPoints - cardPoints)} баллов</small></>}
+                <small className="rank-rule">Верный ответ: +1 · ошибка: −2</small>
+              </div>
+              <div className="home-decks">
+                {decks.map((deck, index) => <button className="glass-row" key={deck.title} onClick={() => { scoredQuestionIndexes.current = new Set(); setActiveDeck(index); setShuffledCards(shuffleCards(deck.cards)); setQuestionIndex(0); setSelectedAnswers({}); }}>
+                  <span className="row-copy"><b>{deck.title}</b><small>{deck.subject} · {questionCountLabel(deck.cards.length)}</small></span>
+                  <span className="row-action">Начать</span>
+                </button>)}
+              </div>
+            </>
           ) : (
             <div className="quiz-panel">
               <div className="quiz-status">
                 <span>Задания {questionIndex + 1}–{questionIndex + quizQuestions.length} из {shuffledCards.length}</span>
                 <span>{decks[activeDeck!].subject}</span>
+                <b className="quiz-score">Счёт: {cardPoints}</b>
               </div>
               <div className="quiz-question-list">
                 {quizQuestions.map((question, batchIndex) => {
@@ -848,7 +886,12 @@ export default function Home() {
                         key={String(absoluteIndex) + "-" + String(optionIndex)}
                         disabled={selectedAnswer !== undefined}
                         className={selectedAnswer === undefined ? "answer-option" : optionIndex === question.answer ? "answer-option correct" : selectedAnswer === optionIndex ? "answer-option incorrect" : "answer-option"}
-                        onClick={() => setSelectedAnswers((current) => ({ ...current, [absoluteIndex]: optionIndex }))}
+                        onClick={() => {
+                          if (scoredQuestionIndexes.current.has(absoluteIndex)) return;
+                          scoredQuestionIndexes.current.add(absoluteIndex);
+                          setSelectedAnswers((current) => ({ ...current, [absoluteIndex]: optionIndex }));
+                          setCardPoints((current) => current + (optionIndex === question.answer ? 1 : -2));
+                        }}
                       >
                         <span className="answer-letter">{String.fromCharCode(65 + optionIndex)}</span>
                         <span>{option}</span>
@@ -856,7 +899,7 @@ export default function Home() {
                       </button>)}
                     </div>
                     {selectedAnswer !== undefined && <div className={selectedAnswer === question.answer ? "answer-feedback correct-feedback" : "answer-feedback wrong-feedback"}>
-                      <b>{selectedAnswer === question.answer ? "Верно" : "Запомни ответ"}</b>
+                      <b>{selectedAnswer === question.answer ? "Верно · +1 балл" : "Ошибка · −2 балла"}</b>
                       <p>{question.explanation}</p>
                     </div>}
                   </article>;
@@ -866,6 +909,7 @@ export default function Home() {
                 <button className="next-question-button" onClick={() => {
                   const nextStart = questionIndex + questionsPerPage;
                   if (nextStart >= shuffledCards.length) {
+                     scoredQuestionIndexes.current = new Set();
                     setShuffledCards(shuffleCards(decks[activeDeck!].cards));
                     setQuestionIndex(0);
                   } else setQuestionIndex(nextStart);
@@ -875,7 +919,7 @@ export default function Home() {
                   <span aria-hidden="true">→</span>
                 </button>
               ) : <p className="quiz-batch-hint">Ответь на все задания блока: {answeredInBatch} из {quizQuestions.length}</p>}
-              <button className="back-link" onClick={() => { setActiveDeck(null); setShuffledCards([]); setSelectedAnswers({}); }}>К наборам</button>
+              <button className="back-link" onClick={() => { scoredQuestionIndexes.current = new Set(); setActiveDeck(null); setShuffledCards([]); setSelectedAnswers({}); }}>К наборам</button>
             </div>
           )}
         </section>}
@@ -889,6 +933,11 @@ export default function Home() {
             <div className="profile-person"><span className="profile-avatar">{nickname ? nickname.trim()[0]?.toUpperCase() : "У"}</span><div><b>{nickname || "Ученик"}</b><small>6 «Б» · Астана</small></div></div>
             <div className="profile-stats"><div><b>{myIdeas.length}</b><small>предложений</small></div><div><b>{reputation}</b><small>репутация</small></div></div>
             <p>Репутация — сумма голосов на твоих предложениях.</p>
+          </div>
+          <div className="card-rank-card profile-rank-card">
+            <div className="card-rank-heading"><div><small>Звание за карточки</small><b>{cardRank.name}</b></div><span>Счёт: {cardPoints}</span></div>
+            {cardRank.nextRank && <><div className="rank-progress-track"><span style={{ width: `${cardRankProgress}%` }}/></div><small className="rank-next-label">До звания «{cardRank.nextRank.name}» — {Math.max(0, cardRank.nextRank.minPoints - cardPoints)} баллов</small></>}
+            <small className="rank-rule">Верный ответ: +1 · ошибка: −2</small>
           </div>
           <div className="section-title"><div><b>Мои предложения</b><small>Все идеи, которые ты отправил</small></div><button onClick={() => setShowForm(true)}>Добавить</button></div>
           {myIdeas.length ? <div className="idea-list">{myIdeas.map((idea) => <article className="idea-row profile-idea-row" key={idea.id}><div className="row-copy"><small>{idea.category}</small><b>{idea.title}</b>{idea.details && <small>{idea.details}</small>}<small className="idea-status">{idea.status}</small></div><span className="profile-votes">{idea.votes}<small>голосов</small></span></article>)}</div> : <EmptyState description="Когда отправишь идею, она появится здесь вместе с поддержкой класса." onSuggest={() => { setIdeaCategory("15 минутка"); setShowForm(true); }} illustrate={false}/>}
