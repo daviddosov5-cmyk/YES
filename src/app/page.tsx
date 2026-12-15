@@ -106,9 +106,9 @@ function fromCloudIdea(idea: CloudIdea): Idea {
 }
 
 const deckCatalog: { subject: string; title: string; count: number }[] = [
-  { subject: "math", title: "Часть 1 · дроби и отношения", count: 260 },
-  { subject: "russian", title: "Часть 1 · слова и пунктуация", count: 260 },
-  { subject: "english", title: "Laser A1+ · Grade 6", count: 260 },
+  { subject: "math", title: "Математика", count: 260 },
+  { subject: "russian", title: "Русский язык", count: 260 },
+  { subject: "english", title: "Английский язык", count: 260 },
 ];
 
 function shuffleCards(cards: Flashcard[]) {
@@ -1049,7 +1049,7 @@ export default function Home() {
         {section === "home" && <>
           <section className="content-section">
             <div className="section-title"><div><b>Повторение</b><small>Выбери набор вопросов</small></div><button onClick={() => setSection("cards")}>Все наборы</button></div>
-            <div className="home-decks">{decks.map((deck, index) => <button className="glass-row" key={deck.title} disabled={cardBankLoaded && !deck.cards.length} onClick={() => openDeckOptions(index, true)}><span className="row-copy"><b>{deck.title}</b><small>{subjectLabel(deck.subject)} · {questionCountLabel(cardBankLoaded ? deck.cards.length : deck.count)}</small></span><span className="row-action">{cardBankLoaded && !deck.cards.length ? "Завершено" : "Начать"}</span></button>)}</div>
+            <div className="home-decks">{decks.map((deck, index) => <button className="glass-row" key={deck.subject} disabled={cardBankLoaded && !deck.cards.length} onClick={() => openDeckOptions(index, true)}><span className="row-copy"><b>{deck.title}</b><small>{questionCountLabel(cardBankLoaded ? deck.cards.length : deck.count)}</small></span><span className="row-action">{cardBankLoaded && !deck.cards.length ? "Завершено" : "Начать"}</span></button>)}</div>
           </section>
           <section className="content-section">
             <div className="section-title"><div><b>Предложения</b><small>{ideas.length ? `${ideas.length} предложений` : "Пока пусто"}</small></div><button type="button" className="suggest-plus" aria-label="Предложить идею" title="Предложить идею" onClick={() => { setIdeaCategory("15 минутка"); setShowForm(true); }}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></div>
@@ -1075,8 +1075,8 @@ export default function Home() {
                 <small className="rank-rule">Верный ответ: +1 · ошибка: −2</small>
               </div>
               <div className="home-decks">
-                {decks.map((deck, index) => <button className="glass-row" key={deck.title} disabled={cardBankLoaded && !deck.cards.length} onClick={() => openDeckOptions(index)}>
-                  <span className="row-copy"><b>{deck.title}</b><small>{subjectLabel(deck.subject)} · {deckCountLabel(deck.cards.length, deck.count, cardBankLoaded)}</small></span>
+                {decks.map((deck, index) => <button className="glass-row" key={deck.subject} disabled={cardBankLoaded && !deck.cards.length} onClick={() => openDeckOptions(index)}>
+                  <span className="row-copy"><b>{deck.title}</b><small>{deckCountLabel(deck.cards.length, deck.count, cardBankLoaded)}</small></span>
                   <span className="row-action">{cardBankLoaded && !deck.cards.length ? "Завершено" : "Начать"}</span>
                 </button>)}
               </div>
