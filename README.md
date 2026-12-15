@@ -36,7 +36,7 @@ npm run dev
 ## Подключение общего хранилища Supabase
 
 1. Создай проект Supabase и включи **Anonymous Sign-Ins** в настройках Auth. Приложение создаёт анонимную учётную запись, чтобы безопасно связывать предложения и голоса с конкретной установкой.
-2. В SQL Editor запусти по порядку SQL-файлы `20261214000000_class_portal.sql`, `20261214010000_class_admin_account_tools.sql`, `20261214020000_profile_and_account_logout.sql`, `20261215000000_card_leaderboard.sql`, `20261215010000_portal_auth_recovery.sql` и `20261215020000_moderation_visibility.sql` из папки `supabase/migrations`. Последняя миграция показывает идеи на проверке только автору и администратору, а голосование включает после одобрения.
+2. В SQL Editor запусти по порядку SQL-файлы `20261214000000_class_portal.sql`, `20261214010000_class_admin_account_tools.sql`, `20261214020000_profile_and_account_logout.sql`, `20261215000000_card_leaderboard.sql`, `20261215010000_portal_auth_recovery.sql`, `20261215020000_moderation_visibility.sql` и `20261215030000_leaderboard_account_cleanup.sql` из папки `supabase/migrations`. Последняя миграция удаляет очки участника вместе с его аккаунтом.
 3. Скопируй `.env.example` в `.env.local`. Заполни `NEXT_PUBLIC_SUPABASE_URL` и `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` из настроек проекта Supabase.
 4. Для статического сайта и Android-приложения эти же две переменные нужно задать в настройках сборки сайта и перед Android-синхронизацией. После смены переменных понадобится новая сборка.
 5. Чтобы назначить администратора, сначала открой приложение на его устройстве. В Supabase SQL Editor найди созданную для него анонимную запись, затем добавь UUID в `public.class_admins`:

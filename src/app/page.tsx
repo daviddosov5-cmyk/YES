@@ -445,7 +445,7 @@ export default function Home() {
     };
 
     void refreshLeaderboard();
-    const timer = window.setInterval(() => { void refreshLeaderboard(); }, 30_000);
+    const timer = window.setInterval(() => { void refreshLeaderboard(); }, 10_000);
     return () => { cancelled = true; window.clearInterval(timer); };
   }, [authReady, isAuthenticated, cloudReady, showLeaderboard]);
 
@@ -801,6 +801,8 @@ export default function Home() {
           setMembers((current) => current.filter((member) => member.user_id !== target.id));
           const refreshed = await client.from("class_ideas").select("id,title,details,category,author_name,status,votes,author_id").order("created_at", { ascending: false });
           if (!refreshed.error) setIdeas(((refreshed.data ?? []) as CloudIdea[]).map(fromCloudIdea));
+          const { data: refreshedLeaderboard, error: leaderboardRefreshError } = await client.rpc("get_class_card_leaderboard");
+          if (!leaderboardRefreshError && Array.isArray(refreshedLeaderboard)) setLeaderboard(refreshedLeaderboard as LeaderboardEntry[]);
           setPendingAdminDelete(null);
         }
       }
@@ -1121,11 +1123,11 @@ export default function Home() {
         {hasSupabaseConfig() && !cloudReady && !cloudError && <p className="modal-note" role="status">Подключаем общее хранилище…</p>}
         {section === "home" && <>
           <section className="content-section">
-            <div className="section-title"><div><b>Повторение</b><small>Выбери набор вопросов</small></div><button onClick={() => setSection("cards")}>Все</button></div>
-            <div className="home-decks">{decks.map((deck, index) => <button className="glass-row" key={deck.title} onClick={() => openDeckOptions(index, true)}><span className="row-copy"><b>{deck.title}</b><small>{deck.subject} · {questionCountLabel(deck.cards.length)}</small></span><span className="row-action">Открыть</span></button>)}</div>
+            <div className="section-title"><div><b>Повторение</b><small>Выбери набор вопросов</small></div><button onClick={() => setSection("cards")}>Все наборы</button></div>
+            <div className="home-decks">{decks.map((deck, index) => <button className="glass-row" key={deck.title} onClick={() => openDeckOptions(index, true)}><span className="row-copy"><b>{deck.title}</b><small>{deck.subject} · {questionCountLabel(deck.cards.length)}</small></span><span className="row-action">Начать</span></button>)}</div>
           </section>
           <section className="content-section">
-            <div className="section-title"><div><b>Предложения</b><small>{ideas.length ? `${ideas.length} предложений` : "Пока пусто"}</small></div><button onClick={() => setSection("ideas")}>Открыть</button></div>
+            <div className="section-title"><div><b>Предложения</b><small>{ideas.length ? `${ideas.length} предложений` : "Пока пусто"}</small></div><button onClick={() => setSection("ideas")}>Все предложения</button></div>
             {ideas.length ? <div className="glass-row"><span className="row-copy"><b>{ideas[0].title}</b><small>{ideas[0].category} · {ideas[0].status}</small></span></div> : <EmptyState description="Добавь первое предложение." onSuggest={() => setShowForm(true)} illustrate={false}/>}
           </section>
         </>}
@@ -1240,7 +1242,7 @@ export default function Home() {
           <div className="card-rank-card profile-rank-card">
             <div className="card-rank-heading"><div><small>Звание за карточки</small><b>{cardRank.name}</b></div><span>Счёт: {cardPoints}</span></div>
           </div>
-          <div className="section-title"><div><b>Мои предложения</b><small>Все идеи, которые ты отправил</small></div><button onClick={() => setShowForm(true)}>Добавить</button></div>
+          <div className="section-title"><div><b>Мои предложения</b><small>Все идеи, которые ты отправил</small></div><button onClick={() => setShowForm(true)}>Предложить идею</button></div>
           {myIdeas.length ? <div className="idea-list">{myIdeas.map((idea) => <article className="idea-row profile-idea-row" key={idea.id}><div className="row-copy"><small>{idea.category}</small><b>{idea.title}</b>{idea.details && <small>{idea.details}</small>}<small className="idea-status">{idea.status}</small></div><span className="profile-votes">{idea.votes}<small>голосов</small></span></article>)}</div> : <EmptyState description="Когда отправишь идею, она появится здесь вместе с поддержкой других." onSuggest={() => { setIdeaCategory("15 минутка"); setShowForm(true); }} illustrate={false}/>}
         </section>}
       </div>
