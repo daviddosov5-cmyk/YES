@@ -824,10 +824,8 @@ export default function Home() {
       localStorage.setItem("class6b-account-v1", JSON.stringify(nextAccount));
       localStorage.setItem("class6b-session-v1", nextAccount.login);
       setAccount(nextAccount);
-      if (nickname === "Admin" || !nickname) {
-        setNickname(displayName);
-        localStorage.setItem("class6b-nickname", displayName);
-      }
+      setNickname(displayName);
+      localStorage.setItem("class6b-nickname", displayName);
       setIsAuthenticated(true);
       setAuthPassword("");
     };
@@ -1005,7 +1003,12 @@ export default function Home() {
   const answeredCurrentQuestion = selectedAnswers[questionIndex] !== undefined;
   const completedQuestions = questionIndex + (answeredCurrentQuestion ? 1 : 0);
   const fifteenMinuteIdeas = ideas.filter(isFifteenMinuteIdea);
-  const myIdeas = ideas.filter((idea) => currentUserId ? idea.authorId === currentUserId : idea.author === nickname);
+  const normalizedNickname = nickname.trim().toLocaleLowerCase("ru-RU");
+  const myIdeas = ideas.filter((idea) => {
+    const sameAuthor = idea.author.trim().toLocaleLowerCase("ru-RU") === normalizedNickname;
+    const sameDevice = !idea.authorId || !currentUserId || idea.authorId === currentUserId;
+    return Boolean(normalizedNickname && sameAuthor && sameDevice);
+  });
   const reputation = myIdeas.reduce((total, idea) => total + idea.votes, 0);
   const cardRank = getCardRank(cardPoints);
   const cardRankProgress = cardRank.nextRank
