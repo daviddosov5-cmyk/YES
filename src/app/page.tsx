@@ -1016,14 +1016,16 @@ export default function Home() {
   const cardRankProgress = cardRank.nextRank
     ? Math.max(0, Math.min(100, ((cardPoints - cardRank.minPoints) / (cardRank.nextRank.minPoints - cardRank.minPoints)) * 100))
     : 100;
-  const activeNavIndex = Math.max(0, navigationItems.findIndex(([key]) => key === section));
+  const canModerate = isCloudAdmin;
+  const visibleNavigationItems = canModerate ? navigationItems : navigationItems.filter(([key]) => key !== "ideas");
+  const activeNavIndex = Math.max(0, visibleNavigationItems.findIndex(([key]) => key === section));
   function navigateFromBottomBar(nextSection: Section) {
+    if (nextSection === "ideas" && !canModerate) return;
     if (nextSection === section) return;
-    const nextIndex = navigationItems.findIndex(([key]) => key === nextSection);
+    const nextIndex = visibleNavigationItems.findIndex(([key]) => key === nextSection);
     setNavDirection(nextIndex >= activeNavIndex ? "forward" : "backward");
     setSection(nextSection);
   }
-  const canModerate = isCloudAdmin;
 
   function startDeck(index: number, navigateToCards = false, length: 10 | 15 | 50 = sessionLength) {
     scoredQuestionIndexes.current = new Set();
@@ -1127,7 +1129,7 @@ export default function Home() {
             <div className="home-decks">{decks.map((deck, index) => <button className="glass-row" key={deck.title} onClick={() => openDeckOptions(index, true)}><span className="row-copy"><b>{deck.title}</b><small>{deck.subject} · {questionCountLabel(deck.cards.length)}</small></span><span className="row-action">Начать</span></button>)}</div>
           </section>
           <section className="content-section">
-            <div className="section-title"><div><b>Предложения</b><small>{ideas.length ? `${ideas.length} предложений` : "Пока пусто"}</small></div><button onClick={() => setSection("ideas")}>Все предложения</button></div>
+            <div className="section-title"><div><b>Предложения</b><small>{ideas.length ? `${ideas.length} предложений` : "Пока пусто"}</small></div>{canModerate && <button onClick={() => setSection("ideas")}>Все предложения</button>}</div>
             {ideas.length ? <div className="glass-row"><span className="row-copy"><b>{ideas[0].title}</b><small>{ideas[0].category} · {ideas[0].status}</small></span></div> : <EmptyState description="Добавь первое предложение." onSuggest={() => setShowForm(true)} illustrate={false}/>}
           </section>
         </>}
@@ -1231,7 +1233,7 @@ export default function Home() {
 
         {section === "activities" && <section className="content-section"><div className="section-title"><div><b>Идеи на 15 минут</b><small>{fifteenMinuteIdeas.length ? "Выбирайте и поддерживайте идеи" : "Предложи короткую игру или занятие"}</small></div></div>{fifteenMinuteIdeas.length ? <div className="idea-list">{fifteenMinuteIdeas.map(renderIdeaCard)}</div> : <EmptyState description="Добавь короткую игру или занятие." onSuggest={() => { setIdeaCategory("15 минутка"); setShowForm(true); }}/>}</section>}
 
-        {section === "ideas" && <section className="content-section"><div className="section-title"><div><b>Предложения</b><small>Голосуйте за то, что добавить</small></div></div>{ideas.length ? <div className="idea-list">{ideas.map(renderIdeaCard)}</div> : <EmptyState description="Предложи игру или тему для карточек." onSuggest={() => setShowForm(true)}/>}</section>}
+        {section === "ideas" && canModerate && <section className="content-section"><div className="section-title"><div><b>Предложения</b><small>Голосуйте за то, что добавить</small></div></div>{ideas.length ? <div className="idea-list">{ideas.map(renderIdeaCard)}</div> : <EmptyState description="Предложи игру или тему для карточек." onSuggest={() => setShowForm(true)}/>}</section>}
 
         {section === "profile" && <section className="content-section profile-section">
           <div className="profile-summary">
@@ -1247,9 +1249,9 @@ export default function Home() {
         </section>}
       </div>
 
-      <nav className="bottom-nav" aria-label="Разделы сайта">
-        <span className="nav-active-indicator" aria-hidden="true" style={{ transform: `translateX(${activeNavIndex * 100}%)`, marginLeft: `${activeNavIndex * 4}px` }}/>
-        {navigationItems.map(([key, label]) => <button key={key} aria-current={section === key ? "page" : undefined} className={section === key ? "bottom-tab active" : "bottom-tab"} onClick={() => navigateFromBottomBar(key)}><Icon name={key}/><span>{label}</span></button>)}
+      <nav className="bottom-nav" aria-label="Разделы сайта" style={{ gridTemplateColumns: `repeat(${visibleNavigationItems.length}, minmax(0, 1fr))` }}>
+        <span className="nav-active-indicator" aria-hidden="true" style={{ width: `calc(${100 / visibleNavigationItems.length}% - ${4 + 10 / visibleNavigationItems.length}px)`, transform: `translateX(${activeNavIndex * 100}%)`, marginLeft: `${activeNavIndex * 4}px` }}/>
+        {visibleNavigationItems.map(([key, label]) => <button key={key} aria-current={section === key ? "page" : undefined} className={section === key ? "bottom-tab active" : "bottom-tab"} onClick={() => navigateFromBottomBar(key)}><Icon name={key}/><span>{label}</span></button>)}
       </nav>
 
       {showLeaderboard && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowLeaderboard(false); }}><section className="modal leaderboard-modal" aria-labelledby="leaderboard-title" aria-modal="true" role="dialog">
