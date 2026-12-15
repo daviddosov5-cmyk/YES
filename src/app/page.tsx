@@ -1229,9 +1229,9 @@ export default function Home() {
           )}
         </section>}
 
-        {section === "activities" && <section className="content-section"><div className="section-title"><div><b>Идеи на 15 минут</b><small>{fifteenMinuteIdeas.length ? "Выбирайте и поддерживайте идеи" : "Предложи короткую игру или занятие"}</small></div><button onClick={() => { setIdeaCategory("15 минутка"); setShowForm(true); }}>Предложить идею</button></div>{fifteenMinuteIdeas.length ? <div className="idea-list">{fifteenMinuteIdeas.map(renderIdeaCard)}</div> : <EmptyState description="Добавь короткую игру или занятие." onSuggest={() => { setIdeaCategory("15 минутка"); setShowForm(true); }}/>}</section>}
+        {section === "activities" && <section className="content-section"><div className="section-title"><div><b>Идеи на 15 минут</b><small>{fifteenMinuteIdeas.length ? "Выбирайте и поддерживайте идеи" : "Предложи короткую игру или занятие"}</small></div></div>{fifteenMinuteIdeas.length ? <div className="idea-list">{fifteenMinuteIdeas.map(renderIdeaCard)}</div> : <EmptyState description="Добавь короткую игру или занятие." onSuggest={() => { setIdeaCategory("15 минутка"); setShowForm(true); }}/>}</section>}
 
-        {section === "ideas" && <section className="content-section"><div className="section-title"><div><b>Предложения</b><small>Голосуйте за то, что добавить</small></div><button onClick={() => setShowForm(true)}>Предложить идею</button></div>{ideas.length ? <div className="idea-list">{ideas.map(renderIdeaCard)}</div> : <EmptyState description="Предложи игру или тему для карточек." onSuggest={() => setShowForm(true)}/>}</section>}
+        {section === "ideas" && <section className="content-section"><div className="section-title"><div><b>Предложения</b><small>Голосуйте за то, что добавить</small></div></div>{ideas.length ? <div className="idea-list">{ideas.map(renderIdeaCard)}</div> : <EmptyState description="Предложи игру или тему для карточек." onSuggest={() => setShowForm(true)}/>}</section>}
 
         {section === "profile" && <section className="content-section profile-section">
           <div className="profile-summary">
@@ -1242,7 +1242,7 @@ export default function Home() {
           <div className="card-rank-card profile-rank-card">
             <div className="card-rank-heading"><div><small>Звание за карточки</small><b>{cardRank.name}</b></div><span>Счёт: {cardPoints}</span></div>
           </div>
-          <div className="section-title"><div><b>Мои предложения</b><small>Все идеи, которые ты отправил</small></div><button onClick={() => setShowForm(true)}>Предложить идею</button></div>
+          <div className="section-title"><div><b>Мои предложения</b><small>Все идеи, которые ты отправил</small></div></div>
           {myIdeas.length ? <div className="idea-list">{myIdeas.map((idea) => <article className="idea-row profile-idea-row" key={idea.id}><div className="row-copy"><small>{idea.category}</small><b>{idea.title}</b>{idea.details && <small>{idea.details}</small>}<small className="idea-status">{idea.status}</small></div><span className="profile-votes">{idea.votes}<small>голосов</small></span></article>)}</div> : <EmptyState description="Когда отправишь идею, она появится здесь вместе с поддержкой других." onSuggest={() => { setIdeaCategory("15 минутка"); setShowForm(true); }} illustrate={false}/>}
         </section>}
       </div>
