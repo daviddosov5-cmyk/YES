@@ -342,6 +342,9 @@ export default function Home() {
   const [ideas, setIdeas] = useState<Idea[]>([]);
   const [voted, setVoted] = useState<string[]>([]);
   const [activeDeck, setActiveDeck] = useState<number | null>(null);
+  const [pendingDeckIndex, setPendingDeckIndex] = useState<number | null>(null);
+  const [pendingDeckNavigatesToCards, setPendingDeckNavigatesToCards] = useState(false);
+  const [sessionLength, setSessionLength] = useState<10 | 15 | 50>(15);
   const [shuffledCards, setShuffledCards] = useState<Flashcard[]>([]);
   const [questionIndex, setQuestionIndex] = useState(0);
   const [selectedAnswers, setSelectedAnswers] = useState<Record<number, SubmittedAnswer>>({});
@@ -806,7 +809,8 @@ export default function Home() {
   }
 
   function renderIdeaCard(idea: Idea) {
-    return <article className="idea-row" key={idea.id}><div className="row-copy"><small>{idea.category} · {idea.author}</small><b>{idea.title}</b>{idea.details && <small>{idea.details}</small>}<small className="idea-status">{idea.status}</small></div>{canModerate && idea.status === "На проверке" ? <div className="moderation-actions"><button onClick={() => { void moderateIdea(idea.id); }}>Одобрить</button><button onClick={() => requestPostDeletion(idea)}>Убрать</button></div> : <button className={voted.includes(idea.id) ? "vote-button voted" : "vote-button"} onClick={() => { void toggleVote(idea.id); }}>{voted.includes(idea.id) ? "Поддержано" : "Поддержать"} · {idea.votes}</button>}</article>;
+    const pending = idea.status === "На проверке";
+    return <article className="idea-row" key={idea.id}><div className="row-copy"><small>{idea.category} · {idea.author}</small><b>{idea.title}</b>{idea.details && <small>{idea.details}</small>}<small className="idea-status">{idea.status}</small></div>{canModerate && pending ? <div className="moderation-actions"><button onClick={() => { void moderateIdea(idea.id); }}>Одобрить</button><button onClick={() => requestPostDeletion(idea)}>Убрать</button></div> : pending ? <span className="idea-pending-note">Голосование откроется после проверки</span> : <button className={voted.includes(idea.id) ? "vote-button voted" : "vote-button"} onClick={() => { void toggleVote(idea.id); }}>{voted.includes(idea.id) ? "Поддержано" : "Поддержать"} · {idea.votes}</button>}</article>;
   }
 
   async function submitAuth(event: React.FormEvent<HTMLFormElement>) {
@@ -1016,10 +1020,10 @@ export default function Home() {
   }
   const canModerate = isCloudAdmin;
 
-  function startDeck(index: number, navigateToCards = false) {
+  function startDeck(index: number, navigateToCards = false, length: 10 | 15 | 50 = sessionLength) {
     scoredQuestionIndexes.current = new Set();
     setActiveDeck(index);
-    setShuffledCards(shuffleCards(decks[index].cards));
+    setShuffledCards(shuffleCards(decks[index].cards).slice(0, length));
     setQuestionIndex(0);
     setSelectedAnswers({});
     setQuizFinished(false);
@@ -1028,6 +1032,17 @@ export default function Home() {
     setSessionPointsDelta(0);
     setSessionWrongQuestions([]);
     if (navigateToCards) setSection("cards");
+  }
+
+  function openDeckOptions(index: number, navigateToCards = false) {
+    setPendingDeckIndex(index);
+    setPendingDeckNavigatesToCards(navigateToCards);
+  }
+
+  function beginSelectedDeck() {
+    if (pendingDeckIndex === null) return;
+    startDeck(pendingDeckIndex, pendingDeckNavigatesToCards, sessionLength);
+    setPendingDeckIndex(null);
   }
 
   function retryWrongQuestions() {
@@ -1115,7 +1130,7 @@ export default function Home() {
         {section === "home" && <>
           <section className="content-section">
             <div className="section-title"><div><b>Повторение</b><small>Выбери набор вопросов</small></div><button onClick={() => setSection("cards")}>Все</button></div>
-            <div className="home-decks">{decks.map((deck, index) => <button className="glass-row" key={deck.title} onClick={() => startDeck(index, true)}><span className="row-copy"><b>{deck.title}</b><small>{deck.subject} · {questionCountLabel(deck.cards.length)}</small></span><span className="row-action">Открыть</span></button>)}</div>
+            <div className="home-decks">{decks.map((deck, index) => <button className="glass-row" key={deck.title} onClick={() => openDeckOptions(index, true)}><span className="row-copy"><b>{deck.title}</b><small>{deck.subject} · {questionCountLabel(deck.cards.length)}</small></span><span className="row-action">Открыть</span></button>)}</div>
           </section>
           <section className="content-section">
             <div className="section-title"><div><b>Предложения</b><small>{ideas.length ? `${ideas.length} предложений` : "Пока пусто"}</small></div><button onClick={() => setSection("ideas")}>Открыть</button></div>
@@ -1141,7 +1156,7 @@ export default function Home() {
                 <small className="rank-rule">Верный ответ: +1 · ошибка: −2</small>
               </div>
               <div className="home-decks">
-                {decks.map((deck, index) => <button className="glass-row" key={deck.title} onClick={() => startDeck(index)}>
+                {decks.map((deck, index) => <button className="glass-row" key={deck.title} onClick={() => openDeckOptions(index)}>
                   <span className="row-copy"><b>{deck.title}</b><small>{deck.subject} · {questionCountLabel(deck.cards.length)}</small></span>
                   <span className="row-action">Начать</span>
                 </button>)}
@@ -1253,6 +1268,8 @@ export default function Home() {
       </section></div>}
 
       {showForm && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowForm(false); }}><form className="modal" onSubmit={saveIdea}><button type="button" className="modal-close" onClick={() => setShowForm(false)}>Закрыть</button><h2>Предложение</h2><label>Тип<select value={ideaCategory} onChange={(event) => setIdeaCategory(event.target.value)}><option>15 минутка</option><option>Набор карточек</option></select></label><label>Название<input required maxLength={70} value={ideaTitle} onChange={(event) => setIdeaTitle(event.target.value)} placeholder="Например, викторина по математике"/></label><label>Описание<textarea maxLength={500} value={ideaDetails} onChange={(event) => setIdeaDetails(event.target.value)} placeholder="Коротко опиши идею"/></label><p className="modal-note">Предложение появится после проверки администратором.</p><button className="primary-button" type="submit">Отправить</button></form></div>}
+
+      {pendingDeckIndex !== null && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setPendingDeckIndex(null); }}><section className="modal session-modal" aria-labelledby="session-title" aria-modal="true" role="dialog"><button type="button" className="modal-close" onClick={() => setPendingDeckIndex(null)}>Закрыть</button><h2 id="session-title">Сколько вопросов?</h2><p className="modal-note">В наборе 50 заданий. Для тренировки выбери случайную часть или пройди весь набор.</p><div className="session-length-options" role="group" aria-label="Количество вопросов">{([10, 15, 50] as const).map((length) => <button type="button" key={length} aria-pressed={sessionLength === length} className={sessionLength === length ? "session-length-option selected" : "session-length-option"} onClick={() => setSessionLength(length)}><b>{length}</b><small>{length === 10 ? "Быстро" : length === 15 ? "Обычно" : "Все задания"}</small></button>)}</div><button type="button" className="primary-button" onClick={beginSelectedDeck}>Начать · {questionCountLabel(sessionLength)}</button></section></div>}
 
       {showSettings && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowSettings(false); }}><section className="modal settings-modal" aria-labelledby="settings-title"><button type="button" className="modal-close" onClick={() => setShowSettings(false)}>Закрыть</button><div className="settings-heading"><span className="settings-mark"><Icon name="settings"/></span><div><h2 id="settings-title">Настройки</h2><p>Настрой приложение под себя</p></div></div><div className="setting-card"><div className="setting-copy"><b>Оформление</b><small>Выбери удобную тему</small></div><div className="theme-switch" role="group" aria-label="Тема оформления"><button type="button" aria-pressed={theme === "light"} className={theme === "light" ? "selected" : ""} onClick={() => setTheme("light")}>Светлая</button><button type="button" aria-pressed={theme === "dark"} className={theme === "dark" ? "selected" : ""} onClick={() => setTheme("dark")}>Тёмная</button></div></div>{canModerate && <button className="settings-admin" type="button" onClick={openAdminPanel}><span className="admin-indicator"/><span className="settings-admin-copy"><b>Админка</b><small>Управление постами и аккаунтами</small></span><span className="settings-admin-open">Открыть →</span></button>}<button className="logout-button" type="button" onClick={logout}>Выйти из аккаунта</button></section></div>}
 
