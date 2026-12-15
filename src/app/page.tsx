@@ -55,7 +55,11 @@ function randomHex(byteCount: number) {
 }
 
 function randomRecoveryCode() {
-  return String(crypto.getRandomValues(new Uint32Array(1))[0] % 1_000_000).padStart(6, "0");
+  const range = 100_000_000;
+  const limit = Math.floor(0x1_0000_0000 / range) * range;
+  let value = crypto.getRandomValues(new Uint32Array(1))[0];
+  while (value >= limit) value = crypto.getRandomValues(new Uint32Array(1))[0];
+  return String(value % range).padStart(8, "0");
 }
 
 function randomUuid() {
@@ -72,6 +76,27 @@ async function hashSecret(secret: string, saltHex: string) {
   const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), "PBKDF2", false, ["deriveBits"]);
   const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", salt, iterations: 150_000, hash: "SHA-256" }, key, 256);
   return Array.from(new Uint8Array(bits), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+async function getPortalAuthClient() {
+  const client = getSupabaseClient();
+  if (!client) return null;
+  const { data, error } = await client.auth.getSession();
+  if (error) throw error;
+  if (!data.session) {
+    const { error: signInError } = await client.auth.signInAnonymously();
+    if (signInError) throw signInError;
+  }
+  return client;
+}
+
+function readPortalAuthSalts(data: unknown) {
+  const row = Array.isArray(data) ? data[0] : data;
+  if (!row || typeof row !== "object") return null;
+  const values = row as { password_salt?: unknown; recovery_salt?: unknown };
+  return typeof values.password_salt === "string" && typeof values.recovery_salt === "string"
+    ? { passwordSalt: values.password_salt, recoverySalt: values.recovery_salt }
+    : null;
 }
 
 function fromCloudIdea(idea: CloudIdea): Idea {
@@ -531,6 +556,24 @@ export default function Home() {
       localStorage.setItem("class6b-cloud-user-v1", user.id);
       setCurrentUserId(user.id);
 
+      if (account?.login && account.passwordHash && account.passwordSalt && account.recoveryHash) {
+        try {
+          const { data: portalLoginValid, error: portalLoginError } = await client.rpc("verify_portal_login", {
+            target_login: account.login,
+            target_password_hash: account.passwordHash,
+          });
+          if (!portalLoginError && portalLoginValid !== true) {
+            await client.rpc("register_portal_account", {
+              target_login: account.login,
+              target_password_salt: account.passwordSalt,
+              target_password_hash: account.passwordHash,
+              target_recovery_salt: account.recoverySalt,
+              target_recovery_hash: account.recoveryHash,
+            });
+          }
+        } catch { /* Older local accounts are migrated on their next successful login if SQL is not ready yet. */ }
+      }
+
       const cloudNickname = nickname.trim().slice(0, 32);
       if (cloudNickname && user.user_metadata?.class_nickname !== cloudNickname) {
         const { data: updatedUser, error: nicknameError } = await client.auth.updateUser({ data: { class_nickname: cloudNickname } });
@@ -609,7 +652,7 @@ export default function Home() {
       if (channel) void client.removeChannel(channel);
       if (accountChannel) void client.removeChannel(accountChannel);
     };
-  }, [authReady, isAuthenticated, nickname]);
+  }, [authReady, isAuthenticated, nickname, account]);
 
   const pageTitle: Record<Section, string> = {
     home: "Что сегодня?",
@@ -772,6 +815,18 @@ export default function Home() {
     setAuthNotice("");
     const cleanLogin = authLogin.trim();
     const normalizedLogin = cleanLogin.toLowerCase();
+    const hasMatchingLocalAccount = Boolean(account && normalizedLogin === account.login);
+    const saveSession = (nextAccount: LocalAccount, displayName: string) => {
+      localStorage.setItem("class6b-account-v1", JSON.stringify(nextAccount));
+      localStorage.setItem("class6b-session-v1", nextAccount.login);
+      setAccount(nextAccount);
+      if (nickname === "Admin" || !nickname) {
+        setNickname(displayName);
+        localStorage.setItem("class6b-nickname", displayName);
+      }
+      setIsAuthenticated(true);
+      setAuthPassword("");
+    };
 
     try {
       if (authMode === "register") {
@@ -789,6 +844,21 @@ export default function Home() {
           recoverySalt,
           recoveryHash: await hashSecret(recoveryCode, recoverySalt),
         };
+        if (hasSupabaseConfig()) {
+          let client;
+          try { client = await getPortalAuthClient(); }
+          catch { setAuthError("Не удалось подключиться. Проверь интернет и SQL-настройку входа в Supabase."); return; }
+          if (!client) { setAuthError("Не получилось подключиться к хранилищу."); return; }
+          const { data, error } = await client.rpc("register_portal_account", {
+            target_login: newAccount.login,
+            target_password_salt: newAccount.passwordSalt,
+            target_password_hash: newAccount.passwordHash,
+            target_recovery_salt: newAccount.recoverySalt,
+            target_recovery_hash: newAccount.recoveryHash,
+          });
+          if (error) { setAuthError("Не удалось создать аккаунт. Проверь SQL-настройку авторизации в Supabase."); return; }
+          if (data !== true) { setAuthError("Этот ник уже занят. Попробуй войти или выбери другой."); return; }
+        }
         localStorage.setItem("class6b-account-v1", JSON.stringify(newAccount));
         localStorage.setItem("class6b-session-v1", newAccount.login);
         localStorage.setItem("class6b-nickname", cleanLogin);
@@ -801,12 +871,48 @@ export default function Home() {
       }
 
       if (authMode === "recover") {
-        if (!account || normalizedLogin !== account.login) { setAuthError("Профиль с таким логином не найден."); return; }
+        if (normalizedLogin.length < 3) { setAuthError("Проверь логин."); return; }
         if (newPassword.length < 6) { setAuthError("Новый пароль должен содержать минимум 6 символов."); return; }
-        const candidate = await hashSecret(recoveryInput.trim(), account.recoverySalt);
-        if (candidate !== account.recoveryHash) { setAuthError("Код восстановления не подошёл."); return; }
         const passwordSalt = randomHex(16);
-        const updatedAccount = { ...account, passwordSalt, passwordHash: await hashSecret(newPassword, passwordSalt) };
+        const passwordHash = await hashSecret(newPassword, passwordSalt);
+        const nextRecoveryCode = randomRecoveryCode();
+        const nextRecoverySalt = randomHex(16);
+        const nextRecoveryHash = await hashSecret(nextRecoveryCode, nextRecoverySalt);
+        if (hasSupabaseConfig()) {
+          try {
+            const client = await getPortalAuthClient();
+            if (!client) throw new Error("Supabase is not configured");
+            const { data: saltsData, error: saltsError } = await client.rpc("get_portal_auth_salts", { target_login: normalizedLogin });
+            if (saltsError) throw saltsError;
+            const salts = readPortalAuthSalts(saltsData);
+            if (!salts) throw new Error("Auth salts are unavailable");
+            const recoveryHash = await hashSecret(recoveryInput.trim(), salts.recoverySalt);
+            const { data, error } = await client.rpc("reset_portal_password", {
+              target_login: normalizedLogin,
+              target_recovery_hash: recoveryHash,
+              target_password_salt: passwordSalt,
+              target_password_hash: passwordHash,
+              next_recovery_salt: nextRecoverySalt,
+              next_recovery_hash: nextRecoveryHash,
+            });
+            if (error) throw error;
+            if (data !== true) { setAuthError("Логин или код восстановления не подошёл."); return; }
+          } catch {
+            setAuthError("Не удалось восстановить пароль. Проверь подключение и SQL-настройку Supabase.");
+            return;
+          }
+        } else {
+          if (!hasMatchingLocalAccount || !account?.recoveryHash) { setAuthError("Логин или код восстановления не подошёл."); return; }
+          const localRecoveryHash = await hashSecret(recoveryInput.trim(), account.recoverySalt);
+          if (localRecoveryHash !== account.recoveryHash) { setAuthError("Логин или код восстановления не подошёл."); return; }
+        }
+        const updatedAccount: LocalAccount = {
+          login: normalizedLogin,
+          passwordSalt,
+          passwordHash,
+          recoverySalt: nextRecoverySalt,
+          recoveryHash: nextRecoveryHash,
+        };
         localStorage.setItem("class6b-account-v1", JSON.stringify(updatedAccount));
         localStorage.removeItem("class6b-session-v1");
         setAccount(updatedAccount);
@@ -814,19 +920,71 @@ export default function Home() {
         setAuthPassword("");
         setRecoveryInput("");
         setNewPassword("");
-        setAuthNotice("Пароль обновлён. Теперь войди в профиль.");
+        setAuthNotice("Пароль обновлён. Сохрани новый код восстановления.");
+        setRecoveryCodeToShow(nextRecoveryCode);
         return;
       }
 
-      if (!account || normalizedLogin !== account.login) { setAuthError("Неверный логин или пароль."); return; }
+      if (normalizedLogin.length < 3 || !authPassword) { setAuthError("Введи логин и пароль."); return; }
+      if (hasSupabaseConfig()) {
+        try {
+          const client = await getPortalAuthClient();
+          if (!client) throw new Error("Supabase is not configured");
+          const { data: saltsData, error: saltsError } = await client.rpc("get_portal_auth_salts", { target_login: normalizedLogin });
+          if (saltsError) throw saltsError;
+          const salts = readPortalAuthSalts(saltsData);
+          if (!salts) throw new Error("Auth salts are unavailable");
+          const remotePasswordHash = await hashSecret(authPassword, salts.passwordSalt);
+          const { data: valid, error: verifyError } = await client.rpc("verify_portal_login", {
+            target_login: normalizedLogin,
+            target_password_hash: remotePasswordHash,
+          });
+          if (verifyError) throw verifyError;
+          if (valid === true) {
+            saveSession({ login: normalizedLogin, passwordSalt: salts.passwordSalt, passwordHash: remotePasswordHash, recoverySalt: salts.recoverySalt, recoveryHash: "" }, cleanLogin);
+            return;
+          }
+
+          if (hasMatchingLocalAccount && account) {
+            const localPasswordHash = await hashSecret(authPassword, account.passwordSalt);
+            if (localPasswordHash === account.passwordHash) {
+              const migrationRecoverySalt = account.recoverySalt || randomHex(16);
+              const migrationRecoveryHash = account.recoveryHash || await hashSecret(randomRecoveryCode(), migrationRecoverySalt);
+              const { data: migrated, error: migrationError } = await client.rpc("register_portal_account", {
+                target_login: account.login,
+                target_password_salt: account.passwordSalt,
+                target_password_hash: account.passwordHash,
+                target_recovery_salt: migrationRecoverySalt,
+                target_recovery_hash: migrationRecoveryHash,
+              });
+              if (migrationError) throw migrationError;
+              if (migrated === true) {
+                saveSession({ ...account, recoverySalt: migrationRecoverySalt, recoveryHash: migrationRecoveryHash }, cleanLogin);
+                return;
+              }
+            }
+          }
+          setAuthError("Неверный логин или пароль.");
+          return;
+        } catch {
+          if (hasMatchingLocalAccount && account) {
+            const localPasswordHash = await hashSecret(authPassword, account.passwordSalt);
+            if (localPasswordHash === account.passwordHash) {
+              saveSession(account, cleanLogin);
+              return;
+            }
+          }
+          setAuthError("Не удалось связаться с Supabase. Попробуй ещё раз при подключении к интернету.");
+          return;
+        }
+      }
+
+      if (!hasMatchingLocalAccount || !account) { setAuthError("Неверный логин или пароль."); return; }
       const candidate = await hashSecret(authPassword, account.passwordSalt);
       if (candidate !== account.passwordHash) { setAuthError("Неверный логин или пароль."); return; }
-      localStorage.setItem("class6b-session-v1", account.login);
-      if (nickname === "Admin" || !nickname) { setNickname(account.login); localStorage.setItem("class6b-nickname", account.login); }
-      setIsAuthenticated(true);
-      setAuthPassword("");
+      saveSession(account, cleanLogin);
     } catch {
-      setAuthError("Не получилось проверить пароль. Попробуй ещё раз.");
+      setAuthError("Не получилось обработать данные входа. Попробуй ещё раз.");
     }
   }
 
@@ -920,7 +1078,7 @@ export default function Home() {
           </div> : null}
           {authMode === "recover" ? <>
             <label>Логин<input required autoComplete="username" value={authLogin} onChange={(event) => setAuthLogin(event.target.value)} placeholder="Твой логин"/></label>
-            <label>Код восстановления<input required inputMode="numeric" maxLength={6} value={recoveryInput} onChange={(event) => setRecoveryInput(event.target.value.replace(/\D/g, ""))} placeholder="6 цифр"/></label>
+            <label>Код восстановления<input required inputMode="numeric" minLength={6} maxLength={8} pattern="[0-9]{6,8}" value={recoveryInput} onChange={(event) => setRecoveryInput(event.target.value.replace(/\D/g, ""))} placeholder="6–8 цифр"/></label>
             <label>Новый пароль<input required type="password" autoComplete="new-password" minLength={6} value={newPassword} onChange={(event) => setNewPassword(event.target.value)} placeholder="От 6 символов"/></label>
           </> : <>
             <label>Логин<input required autoComplete="username" minLength={3} maxLength={32} value={authLogin} onChange={(event) => setAuthLogin(event.target.value)} placeholder="Например, Арман"/></label>
@@ -1133,7 +1291,7 @@ export default function Home() {
         <button className="danger-confirm-button" type="button" disabled={adminActionLoading} onClick={() => { void confirmAdminDeletion(); }}>{adminActionLoading ? "Удаляю…" : "Удалить"}</button>
       </section></div>}
 
-      {recoveryCodeToShow && <div className="modal-backdrop"><section className="modal recovery-modal" aria-labelledby="recovery-title"><h2 id="recovery-title">Код восстановления</h2><p>Запиши его. Он понадобится, если забудешь пароль.</p><code>{recoveryCodeToShow}</code><button className="primary-button" type="button" onClick={() => setRecoveryCodeToShow("")}>Сохранил, продолжить</button></section></div>}
+      {recoveryCodeToShow && <div className="modal-backdrop"><section className="modal recovery-modal" aria-labelledby="recovery-title"><h2 id="recovery-title">Код восстановления</h2><p>Сохрани его: после закрытия посмотреть код будет нельзя. Он понадобится, если забудешь пароль.</p><code>{recoveryCodeToShow}</code><button className="primary-button" type="button" onClick={() => setRecoveryCodeToShow("")}>Сохранил, продолжить</button></section></div>}
     </main>
   );
 }
