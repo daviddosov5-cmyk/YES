@@ -180,6 +180,9 @@ export default function Home() {
   const [showLeaderboard, setShowLeaderboard] = useState(false);
   const [showAdminPanel, setShowAdminPanel] = useState(false);
   const [adminTab, setAdminTab] = useState<AdminTab>("posts");
+  const [ideaSubmitting, setIdeaSubmitting] = useState(false);
+  const [authSubmitting, setAuthSubmitting] = useState(false);
+  const [votingIdeaIds, setVotingIdeaIds] = useState<string[]>([]);
   const [members, setMembers] = useState<CloudMember[]>([]);
   const [membersLoading, setMembersLoading] = useState(false);
   const [adminError, setAdminError] = useState("");
@@ -216,6 +219,7 @@ export default function Home() {
   const [cloudReady, setCloudReady] = useState(false);
   const [cloudError, setCloudError] = useState("");
   const localIdeasRef = useRef<Idea[]>([]);
+  const lockedActionsRef = useRef(new Set<string>());
   const scoredQuestionIndexes = useRef(new Set<number>());
   const cardPointsRef = useRef(0);
   const [theme, setTheme] = useState<"light" | "dark">("light");
@@ -531,89 +535,132 @@ export default function Home() {
     profile: "Мой профиль",
   };
 
+  function lockAction(key: string) {
+    if (lockedActionsRef.current.has(key)) return false;
+    lockedActionsRef.current.add(key);
+    return true;
+  }
+
+  function unlockAction(key: string) {
+    window.setTimeout(() => lockedActionsRef.current.delete(key), 500);
+  }
+
   async function saveIdea(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!ideaTitle.trim()) return;
-    const idea: Idea = { id: randomUuid(), title: ideaTitle.trim(), details: ideaDetails.trim(), category: "15 минутка", votes: 0, status: "На проверке", author: (nickname || "Пользователь").slice(0, 20) };
-    const client = getSupabaseClient();
-    if (client) {
-      if (!cloudReady) { setCloudError("Общее хранилище ещё подключается. Попробуй отправить идею через секунду."); return; }
-      const { data: userData, error: userError } = await client.auth.getUser();
-      if (userError || !userData.user) { setCloudError("Не удалось сохранить идею. Проверь подключение и попробуй ещё раз."); return; }
-      const { data, error } = await client.from("class_ideas").insert({
-        id: idea.id,
-        title: idea.title,
-        details: idea.details,
-        category: idea.category,
-        author_name: idea.author,
-        author_id: userData.user.id,
-      }).select("id,title,details,category,author_name,status,votes,author_id").single();
-      if (error || !data) { setCloudError("Не удалось сохранить идею в общее хранилище. Попробуй ещё раз."); return; }
-      setIdeas((current) => [fromCloudIdea(data as CloudIdea), ...current.filter((item) => item.id !== idea.id)]);
-    } else {
-      setIdeas((current) => [idea, ...current]);
+    if (!lockAction("submit-idea")) return;
+    setIdeaSubmitting(true);
+    try {
+      const idea: Idea = { id: randomUuid(), title: ideaTitle.trim(), details: ideaDetails.trim(), category: "15 минутка", votes: 0, status: "На проверке", author: (nickname || "Пользователь").slice(0, 20) };
+      const client = getSupabaseClient();
+      if (client) {
+        if (!cloudReady) { setCloudError("Общее хранилище ещё подключается. Попробуй отправить идею через секунду."); return; }
+        const { data: userData, error: userError } = await client.auth.getUser();
+        if (userError || !userData.user) { setCloudError("Не удалось сохранить идею. Проверь подключение и попробуй ещё раз."); return; }
+        const { data, error } = await client.from("class_ideas").insert({
+          id: idea.id,
+          title: idea.title,
+          details: idea.details,
+          category: idea.category,
+          author_name: idea.author,
+          author_id: userData.user.id,
+        }).select("id,title,details,category,author_name,status,votes,author_id").single();
+        if (error || !data) { setCloudError("Не удалось сохранить идею в общее хранилище. Попробуй ещё раз."); return; }
+        setIdeas((current) => [fromCloudIdea(data as CloudIdea), ...current.filter((item) => item.id !== idea.id)]);
+      } else {
+        setIdeas((current) => [idea, ...current]);
+      }
+      setCloudError("");
+      setIdeaTitle("");
+      setIdeaDetails("");
+      setShowForm(false);
+      setSection("activities");
+    } catch {
+      setCloudError("Не удалось сохранить идею. Проверь подключение и попробуй ещё раз.");
+    } finally {
+      setIdeaSubmitting(false);
+      unlockAction("submit-idea");
     }
-    setCloudError("");
-    setIdeaTitle("");
-    setIdeaDetails("");
-    setShowForm(false);
-    setSection("activities");
   }
 
   async function toggleVote(ideaId: string) {
-    const client = getSupabaseClient();
-    const alreadyVoted = voted.includes(ideaId);
-    if (client) {
-      if (!cloudReady) { setCloudError("Общее хранилище ещё подключается. Попробуй проголосовать через секунду."); return; }
-      const { data: userData, error: userError } = await client.auth.getUser();
-      if (userError || !userData.user) { setCloudError("Не удалось сохранить голос. Проверь подключение и попробуй ещё раз."); return; }
-      const result = alreadyVoted
-        ? await client.from("class_idea_votes").delete().eq("idea_id", ideaId).eq("user_id", userData.user.id)
-        : await client.from("class_idea_votes").insert({ idea_id: ideaId, user_id: userData.user.id });
-      if (result.error) { setCloudError("Не удалось сохранить голос в общее хранилище. Попробуй ещё раз."); return; }
-      setVoted((current) => alreadyVoted ? current.filter((item) => item !== ideaId) : [...current, ideaId]);
-      const { data: refreshed, error } = await client.from("class_ideas").select("votes").eq("id", ideaId).single();
-      if (error) { setCloudError("Голос сохранён, но счётчик пока не обновился."); return; }
-      setIdeas((current) => current.map((idea) => idea.id === ideaId ? { ...idea, votes: refreshed.votes } : idea));
-      setCloudError("");
-      return;
-    }
+    const actionKey = `vote:${ideaId}`;
+    if (!lockAction(actionKey)) return;
+    setVotingIdeaIds((current) => current.includes(ideaId) ? current : [...current, ideaId]);
+    try {
+      const client = getSupabaseClient();
+      const alreadyVoted = voted.includes(ideaId);
+      if (client) {
+        if (!cloudReady) { setCloudError("Общее хранилище ещё подключается. Попробуй проголосовать через секунду."); return; }
+        const { data: userData, error: userError } = await client.auth.getUser();
+        if (userError || !userData.user) { setCloudError("Не удалось сохранить голос. Проверь подключение и попробуй ещё раз."); return; }
+        const result = alreadyVoted
+          ? await client.from("class_idea_votes").delete().eq("idea_id", ideaId).eq("user_id", userData.user.id)
+          : await client.from("class_idea_votes").insert({ idea_id: ideaId, user_id: userData.user.id });
+        if (result.error) { setCloudError("Не удалось сохранить голос в общее хранилище. Попробуй ещё раз."); return; }
+        setVoted((current) => alreadyVoted ? current.filter((item) => item !== ideaId) : [...current, ideaId]);
+        const { data: refreshed, error } = await client.from("class_ideas").select("votes").eq("id", ideaId).single();
+        if (error) { setCloudError("Голос сохранён, но счётчик пока не обновился."); return; }
+        setIdeas((current) => current.map((idea) => idea.id === ideaId ? { ...idea, votes: refreshed.votes } : idea));
+        setCloudError("");
+        return;
+      }
 
-    if (alreadyVoted) {
-      setVoted((current) => current.filter((item) => item !== ideaId));
-      setIdeas((current) => current.map((idea) => idea.id === ideaId ? { ...idea, votes: Math.max(idea.votes - 1, 0) } : idea));
-    } else {
-      setVoted((current) => [...current, ideaId]);
-      setIdeas((current) => current.map((idea) => idea.id === ideaId ? { ...idea, votes: idea.votes + 1 } : idea));
+      if (alreadyVoted) {
+        setVoted((current) => current.filter((item) => item !== ideaId));
+        setIdeas((current) => current.map((idea) => idea.id === ideaId ? { ...idea, votes: Math.max(idea.votes - 1, 0) } : idea));
+      } else {
+        setVoted((current) => [...current, ideaId]);
+        setIdeas((current) => current.map((idea) => idea.id === ideaId ? { ...idea, votes: idea.votes + 1 } : idea));
+      }
+    } catch {
+      setCloudError("Не удалось сохранить голос. Проверь подключение и попробуй ещё раз.");
+    } finally {
+      setVotingIdeaIds((current) => current.filter((item) => item !== ideaId));
+      unlockAction(actionKey);
     }
   }
 
   async function moderateIdea(ideaId: string) {
-    const client = getSupabaseClient();
-    if (client) {
-      if (!isCloudAdmin) { setCloudError("Для модерации этому устройству нужно назначить права администратора в Supabase."); return; }
-      const { error } = await client.from("class_ideas").update({ status: "approved" }).eq("id", ideaId);
-      if (error) { setCloudError("Не удалось одобрить идею. Проверь права администратора."); return; }
+    const actionKey = `moderate:${ideaId}`;
+    if (!lockAction(actionKey)) return;
+    try {
+      const client = getSupabaseClient();
+      if (client) {
+        if (!isCloudAdmin) { setCloudError("Для модерации этому устройству нужно назначить права администратора в Supabase."); return; }
+        const { error } = await client.from("class_ideas").update({ status: "approved" }).eq("id", ideaId);
+        if (error) { setCloudError("Не удалось одобрить идею. Проверь права администратора."); return; }
+      }
+      setIdeas((current) => current.map((idea) => idea.id === ideaId ? { ...idea, status: "Одобрено" } : idea));
+      setCloudError("");
+    } catch {
+      setCloudError("Не удалось одобрить идею. Проверь подключение и права администратора.");
+    } finally {
+      unlockAction(actionKey);
     }
-    setIdeas((current) => current.map((idea) => idea.id === ideaId ? { ...idea, status: "Одобрено" } : idea));
-    setCloudError("");
   }
 
   async function loadClassMembers() {
     const client = getSupabaseClient();
-    if (!client || !isCloudAdmin) {
-      setAdminError("Список аккаунтов доступен только администратору при подключённом хранилище.");
+    if (!client || !isCloudAdmin || !lockAction("load-class-members")) {
+      if (!client || !isCloudAdmin) setAdminError("Список аккаунтов доступен только администратору при подключённом хранилище.");
       return;
     }
     setMembersLoading(true);
     setAdminError("");
-    const { data, error } = await client.rpc("admin_list_class_members");
-    if (error) {
-      setAdminError("Не удалось загрузить аккаунты. Проверь, что SQL‑настройка админки применена в Supabase.");
-    } else {
-      setMembers((data ?? []) as CloudMember[]);
+    try {
+      const { data, error } = await client.rpc("admin_list_class_members");
+      if (error) {
+        setAdminError("Не удалось загрузить аккаунты. Проверь, что SQL‑настройка админки применена в Supabase.");
+      } else {
+        setMembers((data ?? []) as CloudMember[]);
+      }
+    } catch {
+      setAdminError("Не удалось загрузить аккаунты. Проверь подключение и попробуй ещё раз.");
+    } finally {
+      setMembersLoading(false);
+      unlockAction("load-class-members");
     }
-    setMembersLoading(false);
   }
 
   function openAdminPanel() {
@@ -635,53 +682,60 @@ export default function Home() {
   }
 
   async function confirmAdminDeletion() {
-    if (!pendingAdminDelete || adminActionLoading || !isCloudAdmin) return;
+    if (!pendingAdminDelete || adminActionLoading || !isCloudAdmin || !lockAction("admin-delete")) return;
     setAdminActionLoading(true);
     setAdminError("");
     const target = pendingAdminDelete;
-
-    if (target.kind === "post") {
-      const client = getSupabaseClient();
-      if (!client) {
-        setAdminError("Хранилище не подключено. Пост не удалён.");
-      } else {
-        const { error } = await client.from("class_ideas").delete().eq("id", target.id);
-        if (error) {
-          setAdminError("Не удалось удалить пост. Проверь права администратора.");
+    try {
+      if (target.kind === "post") {
+        const client = getSupabaseClient();
+        if (!client) {
+          setAdminError("Хранилище не подключено. Пост не удалён.");
         } else {
-          setIdeas((current) => current.filter((idea) => idea.id !== target.id));
-          setVoted((current) => current.filter((ideaId) => ideaId !== target.id));
-          setPendingAdminDelete(null);
+          const { error } = await client.from("class_ideas").delete().eq("id", target.id);
+          if (error) {
+            setAdminError("Не удалось удалить пост. Проверь права администратора.");
+          } else {
+            setIdeas((current) => current.filter((idea) => idea.id !== target.id));
+            setVoted((current) => current.filter((ideaId) => ideaId !== target.id));
+            setPendingAdminDelete(null);
+          }
+        }
+      } else {
+        const client = getSupabaseClient();
+        if (!client) {
+          setAdminError("Хранилище не подключено. Аккаунт не удалён.");
+        } else {
+          const { data, error } = await client.rpc("admin_delete_class_member", { target_user_id: target.id });
+          if (error || data !== true) {
+            setAdminError("Не удалось удалить аккаунт. Возможно, это администратор или SQL‑настройка ещё не применена.");
+          } else {
+            setMembers((current) => current.filter((member) => member.user_id !== target.id));
+            const refreshed = await client.from("class_ideas").select("id,title,details,category,author_name,status,votes,author_id").order("created_at", { ascending: false });
+            if (!refreshed.error) setIdeas(((refreshed.data ?? []) as CloudIdea[]).map(fromCloudIdea));
+            const { data: refreshedLeaderboard, error: leaderboardRefreshError } = await client.rpc("get_class_card_leaderboard");
+            if (!leaderboardRefreshError && Array.isArray(refreshedLeaderboard)) setLeaderboard(refreshedLeaderboard as LeaderboardEntry[]);
+            setPendingAdminDelete(null);
+          }
         }
       }
-    } else {
-      const client = getSupabaseClient();
-      if (!client) {
-        setAdminError("Хранилище не подключено. Аккаунт не удалён.");
-      } else {
-        const { data, error } = await client.rpc("admin_delete_class_member", { target_user_id: target.id });
-        if (error || data !== true) {
-          setAdminError("Не удалось удалить аккаунт. Возможно, это администратор или SQL‑настройка ещё не применена.");
-        } else {
-          setMembers((current) => current.filter((member) => member.user_id !== target.id));
-          const refreshed = await client.from("class_ideas").select("id,title,details,category,author_name,status,votes,author_id").order("created_at", { ascending: false });
-          if (!refreshed.error) setIdeas(((refreshed.data ?? []) as CloudIdea[]).map(fromCloudIdea));
-          const { data: refreshedLeaderboard, error: leaderboardRefreshError } = await client.rpc("get_class_card_leaderboard");
-          if (!leaderboardRefreshError && Array.isArray(refreshedLeaderboard)) setLeaderboard(refreshedLeaderboard as LeaderboardEntry[]);
-          setPendingAdminDelete(null);
-        }
-      }
+    } catch {
+      setAdminError("Не удалось выполнить действие. Проверь подключение и попробуй ещё раз.");
+    } finally {
+      setAdminActionLoading(false);
+      unlockAction("admin-delete");
     }
-    setAdminActionLoading(false);
   }
 
   function renderIdeaCard(idea: Idea) {
     const pending = idea.status === "На проверке";
-    return <article className="idea-row" key={idea.id}><div className="row-copy"><small>{idea.category} · {idea.author}</small><b>{idea.title}</b>{idea.details && <small>{idea.details}</small>}<small className="idea-status">{idea.status}</small></div>{canModerate && pending ? <div className="moderation-actions"><button onClick={() => { void moderateIdea(idea.id); }}>Одобрить</button><button onClick={() => requestPostDeletion(idea)}>Убрать</button></div> : pending ? <span className="idea-pending-note">Голосование откроется после проверки</span> : <button className={voted.includes(idea.id) ? "vote-button voted" : "vote-button"} onClick={() => { void toggleVote(idea.id); }}>{voted.includes(idea.id) ? "Поддержано" : "Поддержать"} · {idea.votes}</button>}</article>;
+    return <article className="idea-row" key={idea.id}><div className="row-copy"><small>{idea.category} · {idea.author}</small><b>{idea.title}</b>{idea.details && <small>{idea.details}</small>}<small className="idea-status">{idea.status}</small></div>{canModerate && pending ? <div className="moderation-actions"><button onClick={() => { void moderateIdea(idea.id); }}>Одобрить</button><button onClick={() => requestPostDeletion(idea)}>Убрать</button></div> : pending ? <span className="idea-pending-note">Голосование откроется после проверки</span> : <button className={voted.includes(idea.id) ? "vote-button voted" : "vote-button"} disabled={votingIdeaIds.includes(idea.id)} onClick={() => { void toggleVote(idea.id); }}>{votingIdeaIds.includes(idea.id) ? "Сохраняю…" : voted.includes(idea.id) ? "Поддержано" : "Поддержать"} · {idea.votes}</button>}</article>;
   }
 
   async function submitAuth(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!lockAction("auth-submit")) return;
+    setAuthSubmitting(true);
     setAuthError("");
     setAuthNotice("");
     const cleanLogin = authLogin.trim();
@@ -854,6 +908,9 @@ export default function Home() {
       saveSession(account, cleanLogin);
     } catch {
       setAuthError("Не получилось обработать данные входа. Попробуй ещё раз.");
+    } finally {
+      setAuthSubmitting(false);
+      unlockAction("auth-submit");
     }
   }
 
@@ -1043,10 +1100,11 @@ export default function Home() {
   }
 
   async function beginSelectedDeck() {
-    if (pendingDeckIndex === null || startingDeck) return;
+    if (pendingDeckIndex === null || startingDeck || !lockAction("start-deck")) return;
     const client = getSupabaseClient();
     if (!client || !cloudReady) {
       setCardBankError("Подключись к хранилищу, чтобы проверить оставшиеся вопросы.");
+      unlockAction("start-deck");
       return;
     }
     setStartingDeck(true);
@@ -1070,6 +1128,7 @@ export default function Home() {
       setCardBankError("Не удалось обновить список вопросов. Проверь интернет и попробуй ещё раз.");
     } finally {
       setStartingDeck(false);
+      unlockAction("start-deck");
     }
   }
 
@@ -1107,7 +1166,7 @@ export default function Home() {
           {authMode === "recover" && <button type="button" className="auth-link" onClick={() => { setAuthMode("login"); setAuthError(""); setAuthNotice(""); }}>Назад ко входу</button>}
           {authError && <p className="auth-error" role="alert">{authError}</p>}
           {authNotice && <p className="auth-notice" role="status">{authNotice}</p>}
-          <button className="auth-submit" type="submit">{authMode === "register" ? "Создать аккаунт" : authMode === "recover" ? "Сохранить пароль" : "Войти"}</button>
+          <button className="auth-submit" type="submit" disabled={authSubmitting}>{authSubmitting ? "Подожди…" : authMode === "register" ? "Создать аккаунт" : authMode === "recover" ? "Сохранить пароль" : "Войти"}</button>
         </form>
       </section>
     </main>
@@ -1259,7 +1318,7 @@ export default function Home() {
         {leaderboard.length > 0 && <ol className="leaderboard-list">{leaderboard.map((entry) => <li className={entry.is_current_user ? "leaderboard-row current" : "leaderboard-row"} key={`${entry.rank_position}-${entry.display_name}`}><span className="leaderboard-position">{entry.rank_position}</span><b>{entry.display_name}</b><span className="leaderboard-points">{formatPoints(entry.points)}</span></li>)}</ol>}
       </section></div>}
 
-      {showForm && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowForm(false); }}><form className="modal" onSubmit={saveIdea}><button type="button" className="modal-close" onClick={() => setShowForm(false)}>Закрыть</button><h2>Идея для 15 минутки</h2><label>Название<input required maxLength={70} value={ideaTitle} onChange={(event) => setIdeaTitle(event.target.value)} placeholder="Например, викторина по математике"/></label><label>Описание<textarea maxLength={500} value={ideaDetails} onChange={(event) => setIdeaDetails(event.target.value)} placeholder="Коротко опиши идею"/></label><p className="modal-note">Предложение появится после проверки администратором.</p><button className="primary-button" type="submit">Отправить</button></form></div>}
+      {showForm && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !ideaSubmitting) setShowForm(false); }}><form className="modal" onSubmit={saveIdea}><button type="button" className="modal-close" disabled={ideaSubmitting} onClick={() => setShowForm(false)}>Закрыть</button><h2>Идея для 15 минутки</h2><label>Название<input required maxLength={70} disabled={ideaSubmitting} value={ideaTitle} onChange={(event) => setIdeaTitle(event.target.value)} placeholder="Например, викторина по математике"/></label><label>Описание<textarea maxLength={500} disabled={ideaSubmitting} value={ideaDetails} onChange={(event) => setIdeaDetails(event.target.value)} placeholder="Коротко опиши идею"/></label><p className="modal-note">Предложение появится после проверки администратором.</p><button className="primary-button" type="submit" disabled={ideaSubmitting}>{ideaSubmitting ? "Отправляю…" : "Отправить"}</button></form></div>}
 
       {pendingDeckIndex !== null && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !startingDeck) setPendingDeckIndex(null); }}><section className="modal session-modal" aria-labelledby="session-title" aria-modal="true" role="dialog"><button type="button" className="modal-close" disabled={startingDeck} onClick={() => setPendingDeckIndex(null)}>Закрыть</button><h2 id="session-title">Сколько вопросов?</h2><p className="modal-note">Доступно новых вопросов: {pendingDeckRemaining}. Выбери короткую тренировку или все оставшиеся.</p><div className="session-length-options" role="group" aria-label="Количество вопросов">{pendingSessionOptions.map((option) => <button type="button" key={option.value} disabled={startingDeck} aria-pressed={sessionLength === option.value} className={sessionLength === option.value ? "session-length-option selected" : "session-length-option"} onClick={() => setSessionLength(option.value)}><b>{option.value}</b><small>{option.label}</small></button>)}</div><button type="button" className="primary-button" disabled={startingDeck} onClick={() => { void beginSelectedDeck(); }}>{startingDeck ? "Обновляю вопросы…" : `Начать · ${questionCountLabel(Math.min(sessionLength, pendingDeckRemaining))}`}</button></section></div>}
 
