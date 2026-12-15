@@ -11,10 +11,10 @@ type CloudIdea = { id: string; title: string; details: string; category: string;
 type CloudMember = { user_id: string; display_name: string; created_at: string; post_count: number };
 type AdminTab = "posts" | "accounts";
 type PendingAdminDelete = { kind: "post" | "account"; id: string; label: string };
-const questionsPerPage = 6;
 type Flashcard = { prompt: string; options: string[]; answer: number; explanation: string };
 type CardRank = { name: string; minPoints: number; nextRank: { name: string; minPoints: number } | null };
 type SubmittedAnswer = { optionIndex: number; delta: number; totalAfter: number };
+type LeaderboardEntry = { rank_position: number; display_name: string; points: number; is_current_user: boolean };
 type IconName = "home" | "cards" | "activities" | "ideas" | "profile" | "settings";
 type AuthMode = "login" | "register" | "recover";
 type LocalAccount = { login: string; passwordSalt: string; passwordHash: string; recoverySalt: string; recoveryHash: string };
@@ -199,7 +199,7 @@ addCardsToDeck(0, [
   ["Найди 5/6 от 36.", "30", "6", "25", "36 ÷ 6 × 5 = 30."],
   ["Автобус проехал 150 км за 3 часа. Какова его средняя скорость?", "50 км/ч", "45 км/ч", "75 км/ч", "Скорость равна расстоянию, делённому на время: 150 ÷ 3."],
   ["Найди 80% от 65.", "52", "13", "58", "0,8 × 65 = 52."],
-  ["В классе 30 учеников. 40% пришли в библиотеку. Сколько это учеников?", "12", "18", "15", "30 × 0,4 = 12 учеников."],
+  ["В кружке 30 ребят. 40% пришли в библиотеку. Сколько это ребят?", "12", "18", "15", "30 × 0,4 = 12 ребят."],
 ]);
 
 addCardsToDeck(1, [
@@ -320,6 +320,9 @@ export default function Home() {
   const [questionIndex, setQuestionIndex] = useState(0);
   const [selectedAnswers, setSelectedAnswers] = useState<Record<number, SubmittedAnswer>>({});
   const [cardPoints, setCardPoints] = useState(0);
+  const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
+  const [leaderboardError, setLeaderboardError] = useState("");
+  const [leaderboardLoading, setLeaderboardLoading] = useState(false);
   const [isCloudAdmin, setIsCloudAdmin] = useState(false);
   const [cloudReady, setCloudReady] = useState(false);
   const [cloudError, setCloudError] = useState("");
@@ -388,6 +391,51 @@ export default function Home() {
   useEffect(() => { if (authReady) localStorage.setItem("class6b-ideas-v2", JSON.stringify(ideas)); }, [authReady, ideas]);
   useEffect(() => { if (authReady) localStorage.setItem("class6b-votes-v2", JSON.stringify(voted)); }, [authReady, voted]);
   useEffect(() => { if (authReady) localStorage.setItem("class6b-card-points-v1", String(cardPoints)); }, [authReady, cardPoints]);
+  useEffect(() => {
+    const client = getSupabaseClient();
+    if (!authReady || !isAuthenticated || !cloudReady || section !== "cards" || !client) return;
+
+    let cancelled = false;
+    const refreshLeaderboard = async () => {
+      setLeaderboardLoading(true);
+      const { data, error } = await client.rpc("get_class_card_leaderboard");
+      if (cancelled) return;
+      if (error) {
+        setLeaderboardError("Список лидеров пока недоступен. Запусти SQL-настройку рейтинга.");
+        setLeaderboard([]);
+      } else {
+        setLeaderboardError("");
+        setLeaderboard((Array.isArray(data) ? data : []) as LeaderboardEntry[]);
+      }
+      setLeaderboardLoading(false);
+    };
+
+    void refreshLeaderboard();
+    const timer = window.setInterval(() => { void refreshLeaderboard(); }, 30_000);
+    return () => { cancelled = true; window.clearInterval(timer); };
+  }, [authReady, isAuthenticated, cloudReady, section]);
+
+  useEffect(() => {
+    const client = getSupabaseClient();
+    if (!authReady || !isAuthenticated || !cloudReady || !client) return;
+    const saveScore = async () => {
+      const { error } = await client.rpc("save_class_card_score", {
+        target_points: cardPoints,
+        target_nickname: nickname.trim() || "Без ника",
+      });
+      if (error) {
+        setLeaderboardError("Не удалось сохранить результат в общем рейтинге.");
+        return;
+      }
+      setLeaderboardError("");
+      if (section === "cards") {
+        const { data, error: refreshError } = await client.rpc("get_class_card_leaderboard");
+        if (!refreshError && Array.isArray(data)) setLeaderboard(data as LeaderboardEntry[]);
+      }
+    };
+    const timer = window.setTimeout(() => { void saveScore(); }, 500);
+    return () => window.clearTimeout(timer);
+  }, [authReady, isAuthenticated, cloudReady, cardPoints, nickname, section]);
   useEffect(() => {
     if (!authReady) return;
     document.documentElement.dataset.theme = theme;
@@ -497,7 +545,7 @@ export default function Home() {
             title: idea.title,
             details: idea.details,
             category: idea.category,
-            author_name: idea.author || nickname || "Ученик",
+            author_name: idea.author || nickname || "Пользователь",
             author_id: user.id,
             status: "pending",
             votes: 0,
@@ -561,14 +609,14 @@ export default function Home() {
     home: "Что сегодня?",
     cards: "Карточки",
     activities: "15 минут",
-    ideas: "Идеи класса",
+    ideas: "Предложения",
     profile: "Мой профиль",
   };
 
   async function saveIdea(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!ideaTitle.trim()) return;
-    const idea: Idea = { id: randomUuid(), title: ideaTitle.trim(), details: ideaDetails.trim(), category: ideaCategory, votes: 0, status: "На проверке", author: (nickname || "Ученик").slice(0, 20) };
+    const idea: Idea = { id: randomUuid(), title: ideaTitle.trim(), details: ideaDetails.trim(), category: ideaCategory, votes: 0, status: "На проверке", author: (nickname || "Пользователь").slice(0, 20) };
     const client = getSupabaseClient();
     if (client) {
       if (!cloudReady) { setCloudError("Общее хранилище ещё подключается. Попробуй отправить идею через секунду."); return; }
@@ -786,8 +834,8 @@ export default function Home() {
   }
 
   const currentQuestion = activeDeck === null ? null : shuffledCards[questionIndex] ?? null;
-  const quizQuestions = activeDeck === null ? [] : shuffledCards.slice(questionIndex, questionIndex + questionsPerPage);
-  const answeredInBatch = quizQuestions.filter((_, index) => selectedAnswers[questionIndex + index] !== undefined).length;
+  const answeredCurrentQuestion = selectedAnswers[questionIndex] !== undefined;
+  const completedQuestions = questionIndex + (answeredCurrentQuestion ? 1 : 0);
   const fifteenMinuteIdeas = ideas.filter(isFifteenMinuteIdea);
   const myIdeas = ideas.filter((idea) => currentUserId ? idea.authorId === currentUserId : idea.author === nickname);
   const reputation = myIdeas.reduce((total, idea) => total + idea.votes, 0);
@@ -809,8 +857,8 @@ export default function Home() {
   if (!isAuthenticated) return (
     <main className="mobile-app auth-page">
       <header className="auth-brand">
-        <span className="auth-brand-mark">6Б</span>
-        <span className="auth-brand-copy"><b>Класс 6 «Б»</b><small>Астана</small></span>
+        <span className="auth-brand-mark">У</span>
+        <span className="auth-brand-copy"><b>Учебный портал</b><small>Карточки и идеи</small></span>
       </header>
       <section className="auth-main">
         <div className="auth-art">
@@ -819,9 +867,9 @@ export default function Home() {
           <Image className="auth-student" src={publicAsset("/student-reading.svg")} width={300} height={225} alt="Ученик читает книгу" unoptimized/>
         </div>
         <div className="auth-heading">
-          <span>ПРОСТРАНСТВО КЛАССА</span>
+          <span>УЧЕБНОЕ ПРОСТРАНСТВО</span>
           <h1>{authMode === "register" ? "Регистрация" : authMode === "recover" ? "Новый пароль" : "Вход"}</h1>
-          <p>{authMode === "recover" ? "Введи логин и код восстановления." : "Карточки, идеи и дела 6 «Б»."}</p>
+          <p>{authMode === "recover" ? "Введи логин и код восстановления." : "Карточки, идеи и короткие занятия."}</p>
         </div>
         <form className="auth-form" onSubmit={submitAuth}>
           {authMode !== "recover" ? <div className="auth-tabs" role="tablist" aria-label="Вход или регистрация">
@@ -850,15 +898,15 @@ export default function Home() {
     <main className="mobile-app">
       <header className="profile-bar">
         <div className="identity-button">
-          <span className="identity-mark">{nickname ? nickname[0].toUpperCase() : "6Б"}</span>
-          <span className="identity-copy"><b>{nickname || "Ученик"}</b></span>
+          <span className="identity-mark">{nickname ? nickname[0].toUpperCase() : "У"}</span>
+          <span className="identity-copy"><b>{nickname || "Пользователь"}</b></span>
         </div>
         <button className="top-settings" onClick={() => setShowSettings(true)} aria-label="Настройки" title="Настройки"><Icon name="settings"/></button>
       </header>
 
       <section className="accent-heading">
         {pageTitle[section] && <h1>{pageTitle[section]}</h1>}
-        <p>{section === "home" ? "Карточки, короткие игры и идеи" : section === "cards" ? "Выбери тему и проверь себя" : section === "activities" ? "Игры без телефона и подготовки" : section === "ideas" ? "Предложения от ребят" : "Твои предложения и поддержка класса"}</p>
+        <p>{section === "home" ? "Карточки, короткие игры и идеи" : section === "cards" ? "Выбери тему и проверь себя" : section === "activities" ? "Игры без телефона и подготовки" : section === "ideas" ? "Предложения участников" : "Твои предложения и поддержка других"}</p>
       </section>
 
       <div className={`screen-content ${navDirection === "forward" ? "slide-from-right" : "slide-from-left"}`} key={section}>
@@ -870,8 +918,8 @@ export default function Home() {
             <div className="home-decks">{decks.map((deck, index) => <button className="glass-row" key={deck.title} onClick={() => { scoredQuestionIndexes.current = new Set(); setSection("cards"); setActiveDeck(index); setShuffledCards(shuffleCards(deck.cards)); setQuestionIndex(0); setSelectedAnswers({}); }}><span className="row-copy"><b>{deck.title}</b><small>{deck.subject} · {questionCountLabel(deck.cards.length)}</small></span><span className="row-action">Открыть</span></button>)}</div>
           </section>
           <section className="content-section">
-            <div className="section-title"><div><b>Предложения класса</b><small>{ideas.length ? `${ideas.length} предложений` : "Пока пусто"}</small></div><button onClick={() => setSection("ideas")}>Открыть</button></div>
-            {ideas.length ? <div className="glass-row"><span className="row-copy"><b>{ideas[0].title}</b><small>{ideas[0].category} · {ideas[0].status}</small></span></div> : <EmptyState description="Добавь первую идею для класса." onSuggest={() => setShowForm(true)} illustrate={false}/>}
+            <div className="section-title"><div><b>Предложения</b><small>{ideas.length ? `${ideas.length} предложений` : "Пока пусто"}</small></div><button onClick={() => setSection("ideas")}>Открыть</button></div>
+            {ideas.length ? <div className="glass-row"><span className="row-copy"><b>{ideas[0].title}</b><small>{ideas[0].category} · {ideas[0].status}</small></span></div> : <EmptyState description="Добавь первое предложение." onSuggest={() => setShowForm(true)} illustrate={false}/>}
           </section>
         </>}
 
@@ -883,6 +931,13 @@ export default function Home() {
                 {cardRank.nextRank && <><div className="rank-progress-track"><span style={{ width: `${cardRankProgress}%` }}/></div><small className="rank-next-label">До звания «{cardRank.nextRank.name}» — {formatPoints(Math.max(0, cardRank.nextRank.minPoints - cardPoints))}</small></>}
                 <small className="rank-rule">Верный ответ: +1 · ошибка: −2</small>
               </div>
+              <section className="leaderboard-card" aria-labelledby="leaderboard-title">
+                <div className="leaderboard-heading"><div><b id="leaderboard-title">Лидеры</b><small>Рейтинг по очкам за карточки</small></div><span>Топ</span></div>
+                {leaderboardLoading && !leaderboard.length ? <p className="leaderboard-empty">Загружаю результаты…</p> : null}
+                {leaderboardError ? <p className="leaderboard-empty" role="status">{leaderboardError}</p> : null}
+                {!leaderboardError && !leaderboardLoading && !leaderboard.length && (hasSupabaseConfig() ? <p className="leaderboard-empty">Пока нет результатов. Реши первый вопрос, чтобы попасть в список.</p> : <p className="leaderboard-empty">Общий рейтинг появится после подключения хранилища.</p>)}
+                {leaderboard.length > 0 && <ol className="leaderboard-list">{leaderboard.map((entry) => <li className={entry.is_current_user ? "leaderboard-row current" : "leaderboard-row"} key={`${entry.rank_position}-${entry.display_name}`}><span className="leaderboard-position">{entry.rank_position}</span><b>{entry.display_name}</b><span className="leaderboard-points">{formatPoints(entry.points)}</span></li>)}</ol>}
+              </section>
               <div className="home-decks">
                 {decks.map((deck, index) => <button className="glass-row" key={deck.title} onClick={() => { scoredQuestionIndexes.current = new Set(); setActiveDeck(index); setShuffledCards(shuffleCards(deck.cards)); setQuestionIndex(0); setSelectedAnswers({}); }}>
                   <span className="row-copy"><b>{deck.title}</b><small>{deck.subject} · {questionCountLabel(deck.cards.length)}</small></span>
@@ -893,18 +948,19 @@ export default function Home() {
           ) : (
             <div className="quiz-panel">
               <div className="quiz-status">
-                <span>Задания {questionIndex + 1}–{questionIndex + quizQuestions.length} из {shuffledCards.length}</span>
+                <span>Вопрос {questionIndex + 1} из {shuffledCards.length}</span>
                 <span>{decks[activeDeck!].subject}</span>
                 <b className="quiz-score">Счёт: {cardPoints}</b>
               </div>
               <div className="quiz-progress-block">
-                <div className="quiz-progress-label"><span>В этой шестёрке отвечено</span><b>{answeredInBatch} из {quizQuestions.length}</b></div>
-                <div className="quiz-progress-track"><span style={{ width: `${quizQuestions.length ? (answeredInBatch / quizQuestions.length) * 100 : 0}%` }}/></div>
+                <div className="quiz-progress-label"><span>Вопросов завершено</span><b>{completedQuestions} из {shuffledCards.length}</b></div>
+                <div className="quiz-progress-track"><span style={{ width: `${shuffledCards.length ? (completedQuestions / shuffledCards.length) * 100 : 0}%` }}/></div>
                 <small>За верный ответ +1 балл, за ошибку −2.</small>
               </div>
               <div className="quiz-question-list">
-                {quizQuestions.map((question, batchIndex) => {
-                  const absoluteIndex = questionIndex + batchIndex;
+                  {currentQuestion && (() => {
+                  const question = currentQuestion;
+                  const absoluteIndex = questionIndex;
                   const selectedAnswer = selectedAnswers[absoluteIndex];
                   const selectedOption = selectedAnswer?.optionIndex;
                   return <article className="quiz-question-card" key={absoluteIndex}>
@@ -936,34 +992,36 @@ export default function Home() {
                       <small className="score-after-answer">После ответа: {formatPoints(selectedAnswer.totalAfter)}</small>
                     </div>}
                   </article>;
-                })}
+                })()}
               </div>
-              {answeredInBatch === quizQuestions.length ? (
+              {answeredCurrentQuestion ? (
                 <button className="next-question-button" onClick={() => {
-                  const nextStart = questionIndex + questionsPerPage;
-                  if (nextStart >= shuffledCards.length) {
-                     scoredQuestionIndexes.current = new Set();
+                  if (questionIndex + 1 >= shuffledCards.length) {
+                    scoredQuestionIndexes.current = new Set();
                     setShuffledCards(shuffleCards(decks[activeDeck!].cards));
                     setQuestionIndex(0);
-                  } else setQuestionIndex(nextStart);
-                  setSelectedAnswers({});
+                    setSelectedAnswers({});
+                  } else {
+                    setQuestionIndex((index) => index + 1);
+                    setSelectedAnswers({});
+                  }
                 }}>
-                  {questionIndex + quizQuestions.length >= shuffledCards.length ? "Перемешать вопросы и начать заново" : "Показать следующие 6 заданий"}
+                  {questionIndex + 1 >= shuffledCards.length ? "Перемешать и начать заново" : "Далее"}
                   <span aria-hidden="true">→</span>
                 </button>
-              ) : <p className="quiz-batch-hint">Чтобы открыть следующие 6 заданий, ответь на оставшиеся {quizQuestions.length - answeredInBatch}.</p>}
+              ) : <p className="quiz-batch-hint">Выбери вариант ответа. После этого появится кнопка «Далее».</p>}
               <button className="back-link" onClick={() => { scoredQuestionIndexes.current = new Set(); setActiveDeck(null); setShuffledCards([]); setSelectedAnswers({}); }}>К наборам</button>
             </div>
           )}
         </section>}
 
-        {section === "activities" && <section className="content-section"><div className="section-title"><div><b>Идеи на 15 минут</b><small>{fifteenMinuteIdeas.length ? "Выбирайте и поддерживайте идеи" : "Предложи короткую игру для класса"}</small></div><button onClick={() => { setIdeaCategory("15 минутка"); setShowForm(true); }}>Предложить идею</button></div>{fifteenMinuteIdeas.length ? <div className="idea-list">{fifteenMinuteIdeas.map(renderIdeaCard)}</div> : <EmptyState description="Добавь короткую игру или занятие для класса." onSuggest={() => { setIdeaCategory("15 минутка"); setShowForm(true); }}/>}</section>}
+        {section === "activities" && <section className="content-section"><div className="section-title"><div><b>Идеи на 15 минут</b><small>{fifteenMinuteIdeas.length ? "Выбирайте и поддерживайте идеи" : "Предложи короткую игру или занятие"}</small></div><button onClick={() => { setIdeaCategory("15 минутка"); setShowForm(true); }}>Предложить идею</button></div>{fifteenMinuteIdeas.length ? <div className="idea-list">{fifteenMinuteIdeas.map(renderIdeaCard)}</div> : <EmptyState description="Добавь короткую игру или занятие." onSuggest={() => { setIdeaCategory("15 минутка"); setShowForm(true); }}/>}</section>}
 
-        {section === "ideas" && <section className="content-section"><div className="section-title"><div><b>Идеи класса</b><small>Голосуйте за то, что добавить</small></div><button onClick={() => setShowForm(true)}>Предложить идею</button></div>{ideas.length ? <div className="idea-list">{ideas.map(renderIdeaCard)}</div> : <EmptyState description="Предложи игру или тему для карточек." onSuggest={() => setShowForm(true)}/>}</section>}
+        {section === "ideas" && <section className="content-section"><div className="section-title"><div><b>Предложения</b><small>Голосуйте за то, что добавить</small></div><button onClick={() => setShowForm(true)}>Предложить идею</button></div>{ideas.length ? <div className="idea-list">{ideas.map(renderIdeaCard)}</div> : <EmptyState description="Предложи игру или тему для карточек." onSuggest={() => setShowForm(true)}/>}</section>}
 
         {section === "profile" && <section className="content-section profile-section">
           <div className="profile-summary">
-            <div className="profile-person"><span className="profile-avatar">{nickname ? nickname.trim()[0]?.toUpperCase() : "У"}</span><div><b>{nickname || "Ученик"}</b><small>6 «Б» · Астана</small></div></div>
+            <div className="profile-person"><span className="profile-avatar">{nickname ? nickname.trim()[0]?.toUpperCase() : "У"}</span><div><b>{nickname || "Пользователь"}</b><small>Личный профиль</small></div></div>
             <div className="profile-stats"><div><b>{myIdeas.length}</b><small>предложений</small></div><div><b>{reputation}</b><small>репутация</small></div></div>
             <p>Репутация — сумма голосов на твоих предложениях.</p>
           </div>
@@ -973,7 +1031,7 @@ export default function Home() {
             <small className="rank-rule">Верный ответ: +1 · ошибка: −2</small>
           </div>
           <div className="section-title"><div><b>Мои предложения</b><small>Все идеи, которые ты отправил</small></div><button onClick={() => setShowForm(true)}>Добавить</button></div>
-          {myIdeas.length ? <div className="idea-list">{myIdeas.map((idea) => <article className="idea-row profile-idea-row" key={idea.id}><div className="row-copy"><small>{idea.category}</small><b>{idea.title}</b>{idea.details && <small>{idea.details}</small>}<small className="idea-status">{idea.status}</small></div><span className="profile-votes">{idea.votes}<small>голосов</small></span></article>)}</div> : <EmptyState description="Когда отправишь идею, она появится здесь вместе с поддержкой класса." onSuggest={() => { setIdeaCategory("15 минутка"); setShowForm(true); }} illustrate={false}/>}
+          {myIdeas.length ? <div className="idea-list">{myIdeas.map((idea) => <article className="idea-row profile-idea-row" key={idea.id}><div className="row-copy"><small>{idea.category}</small><b>{idea.title}</b>{idea.details && <small>{idea.details}</small>}<small className="idea-status">{idea.status}</small></div><span className="profile-votes">{idea.votes}<small>голосов</small></span></article>)}</div> : <EmptyState description="Когда отправишь идею, она появится здесь вместе с поддержкой других." onSuggest={() => { setIdeaCategory("15 минутка"); setShowForm(true); }} illustrate={false}/>}
         </section>}
       </div>
 
@@ -1005,7 +1063,7 @@ export default function Home() {
             <div className="admin-member-mark">{member.display_name.slice(0, 1).toUpperCase()}</div>
             <div className="admin-row-copy"><b>{member.display_name}</b><small>{member.post_count} постов · {new Date(member.created_at).toLocaleDateString("ru-RU")}</small></div>
             <button className="danger-button" type="button" onClick={() => requestAccountDeletion(member)}>Удалить</button>
-          </article>) : <p className="admin-empty">Аккаунтов учеников пока нет.</p>}
+          </article>) : <p className="admin-empty">Пока нет аккаунтов.</p>}
         </div>}
       </section></div>}
 

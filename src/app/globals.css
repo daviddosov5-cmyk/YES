@@ -163,6 +163,19 @@ button { color: inherit; cursor: pointer; }
 .rank-progress-track > span { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #7061d8, #a294f7); transition: width .35s ease; }
 .rank-next-label { display: block; margin-top: 6px; }
 .rank-rule { display: block; margin-top: 10px; }
+.leaderboard-card { margin-bottom: 14px; padding: 13px; border: 1px solid rgba(255,255,255,.8); border-radius: 16px; background: linear-gradient(145deg, rgba(255,255,255,.56), rgba(246,244,255,.3)); box-shadow: 0 10px 24px rgba(46,39,82,.07), inset 0 1px 0 rgba(255,255,255,.9); backdrop-filter: blur(24px) saturate(175%); -webkit-backdrop-filter: blur(24px) saturate(175%); }
+.leaderboard-heading { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.leaderboard-heading > div { display: grid; gap: 4px; }
+.leaderboard-heading b { font-size: 13px; }
+.leaderboard-heading small, .leaderboard-empty { color: var(--muted); font-size: 9px; }
+.leaderboard-heading > span { padding: 4px 8px; border: 1px solid var(--line); border-radius: 999px; color: var(--accent-dark); font-size: 9px; font-weight: 700; }
+.leaderboard-list { display: grid; gap: 5px; margin: 11px 0 0; padding: 0; list-style: none; }
+.leaderboard-row { min-height: 34px; display: grid; grid-template-columns: 23px minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 5px 8px; border: 1px solid transparent; border-radius: 10px; background: rgba(255,255,255,.24); font-size: 10px; }
+.leaderboard-position { color: var(--muted); font-variant-numeric: tabular-nums; text-align: center; }
+.leaderboard-row b { overflow: hidden; font-size: 10px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.leaderboard-points { color: var(--accent-dark); font-size: 9px; white-space: nowrap; }
+.leaderboard-row.current { border-color: rgba(112,97,216,.26); background: rgba(112,97,216,.1); }
+.leaderboard-empty { margin: 11px 0 1px; line-height: 1.45; }
 .profile-idea-row { align-items: flex-start; }
 .profile-idea-row .row-copy b { overflow: visible; text-overflow: clip; }
 .profile-votes { flex: none; display: grid; justify-items: center; gap: 3px; min-width: 43px; padding: 8px 7px; border: 1px solid var(--line); border-radius: 11px; color: var(--accent-dark); font-size: 14px; font-weight: 700; }
@@ -251,6 +264,9 @@ html[data-theme="dark"] .identity-mark { background: #34304a; color: #c6bdff; }
 html[data-theme="dark"] .profile-summary { border-color: rgba(232,226,255,.17); background: linear-gradient(145deg, rgba(63,58,81,.62), rgba(39,36,53,.34)); }
 html[data-theme="dark"] .profile-stats > div { background: rgba(255,255,255,.035); }
 html[data-theme="dark"] .card-rank-card { border-color: rgba(232,226,255,.17); background: linear-gradient(145deg, rgba(63,58,81,.62), rgba(39,36,53,.34)); }
+html[data-theme="dark"] .leaderboard-card { border-color: rgba(232,226,255,.16); background: linear-gradient(145deg, rgba(63,58,81,.56), rgba(39,36,53,.32)); box-shadow: 0 12px 28px rgba(0,0,0,.2), inset 0 1px 0 rgba(255,255,255,.1); }
+html[data-theme="dark"] .leaderboard-row { background: rgba(255,255,255,.035); }
+html[data-theme="dark"] .leaderboard-row.current { border-color: rgba(177,164,255,.27); background: rgba(142,124,240,.13); }
 html[data-theme="dark"] .top-settings { color: #d5d0eb; }
 html[data-theme="dark"] .accent-heading { background: linear-gradient(115deg, #51459e, #6255b1 68%, #7568c5); }
 html[data-theme="dark"] .bottom-nav { background: rgba(27,25,38,.68); border-color: rgba(255,255,255,.17); box-shadow: 0 14px 38px rgba(0,0,0,.4), inset 0 1px 0 rgba(255,255,255,.18), inset 0 -1px 0 rgba(255,255,255,.05); }
