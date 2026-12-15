@@ -303,6 +303,7 @@ export default function Home() {
   const [currentUserId, setCurrentUserId] = useState("");
   const [showForm, setShowForm] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [showLeaderboard, setShowLeaderboard] = useState(false);
   const [showAdminPanel, setShowAdminPanel] = useState(false);
   const [adminTab, setAdminTab] = useState<AdminTab>("posts");
   const [members, setMembers] = useState<CloudMember[]>([]);
@@ -393,7 +394,7 @@ export default function Home() {
   useEffect(() => { if (authReady) localStorage.setItem("class6b-card-points-v1", String(cardPoints)); }, [authReady, cardPoints]);
   useEffect(() => {
     const client = getSupabaseClient();
-    if (!authReady || !isAuthenticated || !cloudReady || section !== "cards" || !client) return;
+    if (!authReady || !isAuthenticated || !cloudReady || !showLeaderboard || !client) return;
 
     let cancelled = false;
     const refreshLeaderboard = async () => {
@@ -413,7 +414,7 @@ export default function Home() {
     void refreshLeaderboard();
     const timer = window.setInterval(() => { void refreshLeaderboard(); }, 30_000);
     return () => { cancelled = true; window.clearInterval(timer); };
-  }, [authReady, isAuthenticated, cloudReady, section]);
+  }, [authReady, isAuthenticated, cloudReady, showLeaderboard]);
 
   useEffect(() => {
     const client = getSupabaseClient();
@@ -428,14 +429,14 @@ export default function Home() {
         return;
       }
       setLeaderboardError("");
-      if (section === "cards") {
+      if (showLeaderboard) {
         const { data, error: refreshError } = await client.rpc("get_class_card_leaderboard");
         if (!refreshError && Array.isArray(data)) setLeaderboard(data as LeaderboardEntry[]);
       }
     };
     const timer = window.setTimeout(() => { void saveScore(); }, 500);
     return () => window.clearTimeout(timer);
-  }, [authReady, isAuthenticated, cloudReady, cardPoints, nickname, section]);
+  }, [authReady, isAuthenticated, cloudReady, cardPoints, nickname, showLeaderboard]);
   useEffect(() => {
     if (!authReady) return;
     document.documentElement.dataset.theme = theme;
@@ -927,17 +928,10 @@ export default function Home() {
           {!currentQuestion ? (
             <>
               <div className="card-rank-card">
-                <div className="card-rank-heading"><div><small>Звание за карточки</small><b>{cardRank.name}</b></div><span>Счёт: {cardPoints}</span></div>
+                <div className="card-rank-heading"><div><small>Звание за карточки</small><b>{cardRank.name}</b></div><div className="rank-heading-actions"><span>Счёт: {cardPoints}</span><button type="button" className="rank-leaderboard-button" aria-label="Открыть таблицу лидеров" title="Таблица лидеров" onClick={() => setShowLeaderboard(true)}><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M8 4h8v5a4 4 0 0 1-8 0V4Z"/><path d="M8 6H5v2a4 4 0 0 0 4 4m7-6h3v2a4 4 0 0 1-4 4M12 13v5m-4 2h8m-6-2h4"/></svg></button></div></div>
                 {cardRank.nextRank && <><div className="rank-progress-track"><span style={{ width: `${cardRankProgress}%` }}/></div><small className="rank-next-label">До звания «{cardRank.nextRank.name}» — {formatPoints(Math.max(0, cardRank.nextRank.minPoints - cardPoints))}</small></>}
                 <small className="rank-rule">Верный ответ: +1 · ошибка: −2</small>
               </div>
-              <section className="leaderboard-card" aria-labelledby="leaderboard-title">
-                <div className="leaderboard-heading"><div><b id="leaderboard-title">Лидеры</b><small>Рейтинг по очкам за карточки</small></div><span>Топ</span></div>
-                {leaderboardLoading && !leaderboard.length ? <p className="leaderboard-empty">Загружаю результаты…</p> : null}
-                {leaderboardError ? <p className="leaderboard-empty" role="status">{leaderboardError}</p> : null}
-                {!leaderboardError && !leaderboardLoading && !leaderboard.length && (hasSupabaseConfig() ? <p className="leaderboard-empty">Пока нет результатов. Реши первый вопрос, чтобы попасть в список.</p> : <p className="leaderboard-empty">Общий рейтинг появится после подключения хранилища.</p>)}
-                {leaderboard.length > 0 && <ol className="leaderboard-list">{leaderboard.map((entry) => <li className={entry.is_current_user ? "leaderboard-row current" : "leaderboard-row"} key={`${entry.rank_position}-${entry.display_name}`}><span className="leaderboard-position">{entry.rank_position}</span><b>{entry.display_name}</b><span className="leaderboard-points">{formatPoints(entry.points)}</span></li>)}</ol>}
-              </section>
               <div className="home-decks">
                 {decks.map((deck, index) => <button className="glass-row" key={deck.title} onClick={() => { scoredQuestionIndexes.current = new Set(); setActiveDeck(index); setShuffledCards(shuffleCards(deck.cards)); setQuestionIndex(0); setSelectedAnswers({}); }}>
                   <span className="row-copy"><b>{deck.title}</b><small>{deck.subject} · {questionCountLabel(deck.cards.length)}</small></span>
@@ -1040,13 +1034,22 @@ export default function Home() {
         {navigationItems.map(([key, label]) => <button key={key} aria-current={section === key ? "page" : undefined} className={section === key ? "bottom-tab active" : "bottom-tab"} onClick={() => navigateFromBottomBar(key)}><Icon name={key}/><span>{label}</span></button>)}
       </nav>
 
-      {showForm && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowForm(false); }}><form className="modal" onSubmit={saveIdea}><button type="button" className="modal-close" onClick={() => setShowForm(false)}>Закрыть</button><h2>Предложение</h2><label>Тип<select value={ideaCategory} onChange={(event) => setIdeaCategory(event.target.value)}><option>15 минутка</option><option>Набор карточек</option></select></label><label>Название<input required maxLength={70} value={ideaTitle} onChange={(event) => setIdeaTitle(event.target.value)} placeholder="Например, викторина про Астану"/></label><label>Описание<textarea maxLength={500} value={ideaDetails} onChange={(event) => setIdeaDetails(event.target.value)} placeholder="Коротко опиши идею"/></label><p className="modal-note">Предложение появится после проверки администратором.</p><button className="primary-button" type="submit">Отправить</button></form></div>}
+      {showLeaderboard && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowLeaderboard(false); }}><section className="modal leaderboard-modal" aria-labelledby="leaderboard-title" aria-modal="true" role="dialog">
+        <button type="button" className="modal-close" onClick={() => setShowLeaderboard(false)}>Закрыть</button>
+        <div className="leaderboard-modal-heading"><div><h2 id="leaderboard-title">Лидеры</h2><p>Таблица очков за карточки</p></div><span className="leaderboard-trophy" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M8 4h8v5a4 4 0 0 1-8 0V4Z"/><path d="M8 6H5v2a4 4 0 0 0 4 4m7-6h3v2a4 4 0 0 1-4 4M12 13v5m-4 2h8m-6-2h4"/></svg></span></div>
+        {leaderboardLoading && !leaderboard.length && <p className="leaderboard-empty" role="status">Загружаю результаты…</p>}
+        {leaderboardError && <p className="leaderboard-empty" role="alert">{leaderboardError}</p>}
+        {!leaderboardError && !leaderboardLoading && !leaderboard.length && <p className="leaderboard-empty">{hasSupabaseConfig() ? cloudReady ? "Пока нет результатов. Реши первый вопрос, чтобы попасть в список." : "Подключаем общее хранилище…" : "Общий рейтинг появится после подключения хранилища."}</p>}
+        {leaderboard.length > 0 && <ol className="leaderboard-list">{leaderboard.map((entry) => <li className={entry.is_current_user ? "leaderboard-row current" : "leaderboard-row"} key={`${entry.rank_position}-${entry.display_name}`}><span className="leaderboard-position">{entry.rank_position}</span><b>{entry.display_name}</b><span className="leaderboard-points">{formatPoints(entry.points)}</span></li>)}</ol>}
+      </section></div>}
+
+      {showForm && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowForm(false); }}><form className="modal" onSubmit={saveIdea}><button type="button" className="modal-close" onClick={() => setShowForm(false)}>Закрыть</button><h2>Предложение</h2><label>Тип<select value={ideaCategory} onChange={(event) => setIdeaCategory(event.target.value)}><option>15 минутка</option><option>Набор карточек</option></select></label><label>Название<input required maxLength={70} value={ideaTitle} onChange={(event) => setIdeaTitle(event.target.value)} placeholder="Например, викторина по математике"/></label><label>Описание<textarea maxLength={500} value={ideaDetails} onChange={(event) => setIdeaDetails(event.target.value)} placeholder="Коротко опиши идею"/></label><p className="modal-note">Предложение появится после проверки администратором.</p><button className="primary-button" type="submit">Отправить</button></form></div>}
 
       {showSettings && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowSettings(false); }}><section className="modal settings-modal" aria-labelledby="settings-title"><button type="button" className="modal-close" onClick={() => setShowSettings(false)}>Закрыть</button><div className="settings-heading"><span className="settings-mark"><Icon name="settings"/></span><div><h2 id="settings-title">Настройки</h2><p>Настрой приложение под себя</p></div></div><div className="setting-card"><div className="setting-copy"><b>Оформление</b><small>Выбери удобную тему</small></div><div className="theme-switch" role="group" aria-label="Тема оформления"><button type="button" aria-pressed={theme === "light"} className={theme === "light" ? "selected" : ""} onClick={() => setTheme("light")}>Светлая</button><button type="button" aria-pressed={theme === "dark"} className={theme === "dark" ? "selected" : ""} onClick={() => setTheme("dark")}>Тёмная</button></div></div>{canModerate && <button className="settings-admin" type="button" onClick={openAdminPanel}><span className="admin-indicator"/><span className="settings-admin-copy"><b>Админка</b><small>Управление постами и аккаунтами</small></span><span className="settings-admin-open">Открыть →</span></button>}<button className="logout-button" type="button" onClick={logout}>Выйти из аккаунта</button></section></div>}
 
       {showAdminPanel && canModerate && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowAdminPanel(false); }}><section className="modal admin-panel" aria-labelledby="admin-panel-title" aria-modal="true" role="dialog">
         <button type="button" className="modal-close" onClick={() => setShowAdminPanel(false)}>Закрыть</button>
-        <div className="admin-panel-heading"><div><span className="admin-eyebrow">УПРАВЛЕНИЕ КЛАССОМ</span><h2 id="admin-panel-title">Админка</h2></div><span className="admin-shield">A</span></div>
+        <div className="admin-panel-heading"><div><span className="admin-eyebrow">МОДЕРАЦИЯ ПОРТАЛА</span><h2 id="admin-panel-title">Админка</h2></div><span className="admin-shield">A</span></div>
         <div className="admin-tabs" role="tablist" aria-label="Разделы админки">
           <button type="button" role="tab" aria-selected={adminTab === "posts"} className={adminTab === "posts" ? "admin-tab active" : "admin-tab"} onClick={() => { setAdminTab("posts"); setAdminError(""); }}>Посты <span>{ideas.length}</span></button>
           <button type="button" role="tab" aria-selected={adminTab === "accounts"} className={adminTab === "accounts" ? "admin-tab active" : "admin-tab"} onClick={() => { setAdminTab("accounts"); void loadClassMembers(); }}>Аккаунты <span>{members.length}</span></button>
