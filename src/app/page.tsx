@@ -1075,11 +1075,6 @@ export default function Home() {
   if (!isAuthenticated) return (
     <main className="mobile-app auth-page">
       <section className={authMode === "register" ? "auth-main auth-main-register" : "auth-main"}>
-        {authMode !== "register" && <div className="auth-art">
-          <div className="auth-art-glow auth-art-glow-one"/>
-          <div className="auth-art-glow auth-art-glow-two"/>
-          <Image className="auth-student" src={publicAsset("/student-reading.svg")} width={300} height={225} alt="Ученик читает книгу" unoptimized/>
-        </div>}
         <div className="auth-heading">
           <h1>{authMode === "register" ? "Регистрация" : authMode === "recover" ? "Новый пароль" : "Вход"}</h1>
         </div>
