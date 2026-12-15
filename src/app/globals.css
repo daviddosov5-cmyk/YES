@@ -18,6 +18,7 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 body { background: radial-gradient(ellipse at 8% 12%, rgba(143, 128, 230, .12), transparent 34%), radial-gradient(ellipse at 91% 60%, rgba(199, 190, 246, .18), transparent 38%), #eeedf3; color: var(--ink); font-family: Arial, Helvetica, sans-serif; -webkit-font-smoothing: antialiased; }
 button, input, textarea, select { font: inherit; }
 button { color: inherit; cursor: pointer; }
+button, a, input, textarea, select, [role="button"], [role="tab"] { -webkit-tap-highlight-color: transparent; }
 .mobile-app { position: relative; width: 100%; max-width: 480px; min-height: 100vh; min-height: 100svh; margin: 0 auto; padding-bottom: calc(105px + env(safe-area-inset-bottom, 0px)); background: linear-gradient(180deg, rgba(255,255,255,.65), rgba(245,244,250,.82)); overflow: hidden; border-left: 1px solid rgba(255,255,255,.7); border-right: 1px solid rgba(255,255,255,.7); box-shadow: 0 0 50px rgba(46,39,82,.1); }
 
 .profile-bar { position: relative; z-index: 1; height: 72px; height: calc(72px + env(safe-area-inset-top, 0px)); padding: calc(10px + env(safe-area-inset-top, 0px)) calc(18px + env(safe-area-inset-right, 0px)) 10px calc(18px + env(safe-area-inset-left, 0px)); display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid rgba(255,255,255,.65); background: rgba(255,255,255,.69); backdrop-filter: blur(25px) saturate(175%); -webkit-backdrop-filter: blur(25px) saturate(175%); }
