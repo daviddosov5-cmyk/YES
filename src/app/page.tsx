@@ -578,9 +578,15 @@ export default function Home() {
       }
 
       const cloudNickname = nickname.trim().slice(0, 32);
-      if (cloudNickname && user.user_metadata?.class_nickname !== cloudNickname) {
-        const { data: updatedUser, error: nicknameError } = await client.auth.updateUser({ data: { class_nickname: cloudNickname } });
-        if (!nicknameError && updatedUser.user) user = updatedUser.user;
+      const savedCloudNickname = typeof user.user_metadata?.class_nickname === "string"
+        ? user.user_metadata.class_nickname.trim().slice(0, 32)
+        : "";
+      if (savedCloudNickname !== cloudNickname) {
+        const { data: updatedUser, error: nicknameError } = await client.auth.updateUser({
+          data: { class_nickname: cloudNickname || null },
+        });
+        if (nicknameError) setCloudError("Не удалось обновить ник в общем профиле. Проверь интернет и зайди ещё раз.");
+        else if (updatedUser.user) user = updatedUser.user;
       }
 
       let { data: remoteRows, error: ideasError } = await client.from("class_ideas")
