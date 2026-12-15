@@ -105,6 +105,10 @@ function fromCloudIdea(idea: CloudIdea): Idea {
   return { id: idea.id, title: idea.title, details: idea.details, category: idea.category, votes: idea.votes, status: idea.status === "approved" ? "Одобрено" : "На проверке", author: idea.author_name, authorId: idea.author_id };
 }
 
+function fromCardQuestion(row: CardQuestionRow): Flashcard {
+  return { id: row.question_id, prompt: row.prompt, options: row.options, explanation: row.explanation, topic: row.topic };
+}
+
 const deckCatalog: { subject: string; title: string; count: number }[] = [
   { subject: "math", title: "Математика", count: 260 },
   { subject: "russian", title: "Русский язык", count: 260 },
@@ -127,6 +131,15 @@ function questionCountLabel(count: number) {
   if (last === 1) return String(count) + " вопрос";
   if (last >= 2 && last <= 4) return String(count) + " вопроса";
   return String(count) + " вопросов";
+}
+
+function getSessionLengthOptions(remaining: number) {
+  const presets = [
+    { value: 10, label: "Быстро" },
+    { value: 15, label: "Обычно" },
+    { value: 50, label: "Побольше" },
+  ].filter((option) => option.value < remaining);
+  return remaining > 0 ? [...presets, { value: remaining, label: "Все оставшиеся" }] : [];
 }
 
 function deckCountLabel(remaining: number, total: number, loaded: boolean) {
@@ -184,13 +197,15 @@ export default function Home() {
   const [activeDeck, setActiveDeck] = useState<number | null>(null);
   const [pendingDeckIndex, setPendingDeckIndex] = useState<number | null>(null);
   const [pendingDeckNavigatesToCards, setPendingDeckNavigatesToCards] = useState(false);
-  const [sessionLength, setSessionLength] = useState<10 | 15 | 50 | 260>(15);
+  const [sessionLength, setSessionLength] = useState(15);
+  const [startingDeck, setStartingDeck] = useState(false);
   const [shuffledCards, setShuffledCards] = useState<Flashcard[]>([]);
   const [questionIndex, setQuestionIndex] = useState(0);
   const [selectedAnswers, setSelectedAnswers] = useState<Record<number, SubmittedAnswer>>({});
   const [quizFinished, setQuizFinished] = useState(false);
   const [sessionCorrect, setSessionCorrect] = useState(0);
   const [sessionIncorrect, setSessionIncorrect] = useState(0);
+  const [sessionSkippedQuestions, setSessionSkippedQuestions] = useState(0);
   const [sessionPointsDelta, setSessionPointsDelta] = useState(0);
   const [sessionWrongQuestions, setSessionWrongQuestions] = useState<Flashcard[]>([]);
   const [cardPoints, setCardPoints] = useState(0);
@@ -463,10 +478,7 @@ export default function Home() {
           }
           setDecks(deckCatalog.map((deck, index) => ({
             ...deck,
-            cards: (Array.isArray(results[index].data) ? results[index].data : []).map((row) => {
-              const card = row as CardQuestionRow;
-              return { id: card.question_id, prompt: card.prompt, options: card.options, explanation: card.explanation, topic: card.topic };
-            }),
+            cards: (Array.isArray(results[index].data) ? results[index].data : []).map((row) => fromCardQuestion(row as CardQuestionRow)),
           })));
           setCardBankLoaded(true);
           setCardBankError("");
@@ -857,6 +869,10 @@ export default function Home() {
   const currentQuestion = activeDeck === null ? null : shuffledCards[questionIndex] ?? null;
   const answeredCurrentQuestion = selectedAnswers[questionIndex] !== undefined;
   const completedQuestions = questionIndex + (answeredCurrentQuestion ? 1 : 0);
+  const pendingDeckRemaining = pendingDeckIndex === null ? 0 : cardBankLoaded
+    ? decks[pendingDeckIndex]?.cards.length ?? 0
+    : deckCatalog[pendingDeckIndex]?.count ?? 260;
+  const pendingSessionOptions = getSessionLengthOptions(pendingDeckRemaining);
   const visibleIdeas = ideas.filter(isFifteenMinuteIdea);
   const fifteenMinuteIdeas = visibleIdeas;
   const normalizedNickname = nickname.trim().toLocaleLowerCase("ru-RU");
@@ -873,6 +889,56 @@ export default function Home() {
   const canModerate = isCloudAdmin;
   const visibleNavigationItems = canModerate ? navigationItems : navigationItems.filter(([key]) => key !== "ideas");
   const activeNavIndex = Math.max(0, visibleNavigationItems.findIndex(([key]) => key === section));
+  const submittedCurrentQuestion = selectedAnswers[questionIndex];
+
+  useEffect(() => {
+    const client = getSupabaseClient();
+    if (!authReady || !isAuthenticated || !cloudReady || !client || section !== "cards" || activeDeck === null || !currentQuestion || submittedCurrentQuestion) return;
+
+    let cancelled = false;
+    let requestInFlight = false;
+    const syncCurrentDeck = async () => {
+      if (requestInFlight) return;
+      requestInFlight = true;
+      try {
+        const selectedDeck = activeDeck;
+        const visibleQuestion = currentQuestion;
+        const visibleIndex = questionIndex;
+        const { data, error } = await client.rpc("get_class_card_questions", { target_subject: deckCatalog[selectedDeck].subject });
+        if (cancelled || error) return;
+        const availableCards = (Array.isArray(data) ? data : []).map((row) => fromCardQuestion(row as CardQuestionRow));
+        const availableIds = new Set(availableCards.map((card) => card.id));
+        setDecks((current) => current.map((deck, index) => index === selectedDeck ? { ...deck, cards: availableCards } : deck));
+
+        if (!availableIds.has(visibleQuestion.id) && shuffledCards[visibleIndex]?.id === visibleQuestion.id) {
+          const nextSession = [...shuffledCards.slice(0, visibleIndex), ...shuffledCards.slice(visibleIndex + 1)];
+          setSessionSkippedQuestions((count) => count + 1);
+          setCardAnswerError("Этот вопрос уже решили на другом устройстве — пропускаю его.");
+          setShuffledCards(nextSession);
+          if (visibleIndex >= nextSession.length) setQuizFinished(true);
+        }
+      } catch {
+        // Retry on the next focus or polling interval.
+      } finally {
+        requestInFlight = false;
+      }
+    };
+    const syncWhenVisible = () => { if (document.visibilityState === "visible") void syncCurrentDeck(); };
+
+    void syncCurrentDeck();
+    const timer = window.setInterval(syncWhenVisible, 15_000);
+    window.addEventListener("focus", syncWhenVisible);
+    window.addEventListener("online", syncWhenVisible);
+    document.addEventListener("visibilitychange", syncWhenVisible);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      window.removeEventListener("focus", syncWhenVisible);
+      window.removeEventListener("online", syncWhenVisible);
+      document.removeEventListener("visibilitychange", syncWhenVisible);
+    };
+  }, [authReady, isAuthenticated, cloudReady, section, activeDeck, questionIndex, currentQuestion?.id, submittedCurrentQuestion, shuffledCards]);
+
   function navigateFromBottomBar(nextSection: Section) {
     if (nextSection === "ideas" && !canModerate) return;
     if (nextSection === section) return;
@@ -881,19 +947,20 @@ export default function Home() {
     setSection(nextSection);
   }
 
-  function startDeck(index: number, navigateToCards = false, length: 10 | 15 | 50 | 260 = sessionLength) {
-    if (!decks[index]?.cards.length) {
-      setCardBankError("Карточки ещё не загрузились. Проверь подключение Supabase и SQL-настройку.");
+  function startDeck(index: number, navigateToCards = false, length = sessionLength, cards = decks[index]?.cards ?? []) {
+    if (!cards.length) {
+      setCardBankError("В этом наборе больше нет новых вопросов.");
       return;
     }
     scoredQuestionIndexes.current = new Set();
     setActiveDeck(index);
-    setShuffledCards(shuffleCards(decks[index].cards).slice(0, length));
+    setShuffledCards(shuffleCards(cards).slice(0, length));
     setQuestionIndex(0);
     setSelectedAnswers({});
     setQuizFinished(false);
     setSessionCorrect(0);
     setSessionIncorrect(0);
+    setSessionSkippedQuestions(0);
     setSessionPointsDelta(0);
     setSessionWrongQuestions([]);
     setCardAnswerError("");
@@ -969,22 +1036,41 @@ export default function Home() {
       if (navigateToCards) setSection("cards");
       return;
     }
+    const remaining = decks[index]?.cards.length ?? 0;
+    setSessionLength(Math.min(15, remaining || 15));
     setPendingDeckIndex(index);
     setPendingDeckNavigatesToCards(navigateToCards);
   }
 
-  function beginSelectedDeck() {
-    if (pendingDeckIndex === null) return;
-    if (!decks[pendingDeckIndex]?.cards.length) {
-      setCardBankError(cardBankLoaded
-        ? "В этом наборе больше нет новых вопросов."
-        : "Карточки ещё не загрузились. Проверь подключение Supabase и запусти SQL-настройку.");
-      if (pendingDeckNavigatesToCards) setSection("cards");
-      setPendingDeckIndex(null);
+  async function beginSelectedDeck() {
+    if (pendingDeckIndex === null || startingDeck) return;
+    const client = getSupabaseClient();
+    if (!client || !cloudReady) {
+      setCardBankError("Подключись к хранилищу, чтобы проверить оставшиеся вопросы.");
       return;
     }
-    startDeck(pendingDeckIndex, pendingDeckNavigatesToCards, sessionLength);
-    setPendingDeckIndex(null);
+    setStartingDeck(true);
+    setCardBankError("");
+    try {
+      const selectedDeckIndex = pendingDeckIndex;
+      const { data, error } = await client.rpc("get_class_card_questions", { target_subject: deckCatalog[selectedDeckIndex].subject });
+      if (error) throw error;
+      const freshCards = (Array.isArray(data) ? data : []).map((row) => fromCardQuestion(row as CardQuestionRow));
+      setDecks((current) => current.map((deck, index) => index === selectedDeckIndex ? { ...deck, cards: freshCards } : deck));
+      setCardBankLoaded(true);
+      if (!freshCards.length) {
+        setCardBankError("В этом наборе больше нет новых вопросов.");
+        setPendingDeckIndex(null);
+        if (pendingDeckNavigatesToCards) setSection("cards");
+        return;
+      }
+      startDeck(selectedDeckIndex, pendingDeckNavigatesToCards, Math.min(sessionLength, freshCards.length), freshCards);
+      setPendingDeckIndex(null);
+    } catch {
+      setCardBankError("Не удалось обновить список вопросов. Проверь интернет и попробуй ещё раз.");
+    } finally {
+      setStartingDeck(false);
+    }
   }
 
   function returnToDecks() {
@@ -1062,8 +1148,9 @@ export default function Home() {
             <div className="quiz-panel quiz-finish-panel">
               <div className="quiz-finish-heading"><span>Тренировка завершена</span><h2>{subjectLabel(decks[activeDeck!].subject)}</h2></div>
               <div className="quiz-finish-score"><small>Изменение счёта</small><b className={sessionPointsDelta < 0 ? "negative" : "positive"}>{sessionPointsDelta > 0 ? "+" : sessionPointsDelta < 0 ? "−" : ""}{formatPoints(Math.abs(sessionPointsDelta))}</b></div>
-              <div className="quiz-finish-stats"><div><b>{sessionCorrect}</b><small>верных</small></div><div><b>{sessionIncorrect}</b><small>ошибок</small></div><div><b>{shuffledCards.length ? Math.round((sessionCorrect / shuffledCards.length) * 100) : 0}%</b><small>точность</small></div></div>
-              {sessionWrongQuestions.length ? <p className="quiz-finish-note">Ошибки учтены в результате. Каждый вопрос показывается только один раз.</p> : <p className="quiz-finish-note">Без ошибок. Отличная работа.</p>}
+              <div className="quiz-finish-stats"><div><b>{sessionCorrect}</b><small>верных</small></div><div><b>{sessionIncorrect}</b><small>ошибок</small></div><div><b>{sessionCorrect + sessionIncorrect ? `${Math.round((sessionCorrect / shuffledCards.length) * 100)}%` : "—"}</b><small>точность</small></div></div>
+              {sessionCorrect + sessionIncorrect === 0 && sessionSkippedQuestions > 0 ? <p className="quiz-finish-note">Все вопросы уже решили на другом устройстве; повторно не показывал.</p> : sessionWrongQuestions.length ? <p className="quiz-finish-note">Ошибки учтены в результате. Каждый вопрос показывается только один раз.</p> : <p className="quiz-finish-note">Без ошибок. Отличная работа.</p>}
+              {sessionSkippedQuestions > 0 && sessionCorrect + sessionIncorrect > 0 && <p className="quiz-finish-note">Пропущено {sessionSkippedQuestions}: их уже решили на другом устройстве.</p>}
               <button className="back-link" onClick={returnToDecks}>К наборам</button>
             </div>
           ) : !currentQuestion ? (
@@ -1174,7 +1261,7 @@ export default function Home() {
 
       {showForm && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowForm(false); }}><form className="modal" onSubmit={saveIdea}><button type="button" className="modal-close" onClick={() => setShowForm(false)}>Закрыть</button><h2>Идея для 15 минутки</h2><label>Название<input required maxLength={70} value={ideaTitle} onChange={(event) => setIdeaTitle(event.target.value)} placeholder="Например, викторина по математике"/></label><label>Описание<textarea maxLength={500} value={ideaDetails} onChange={(event) => setIdeaDetails(event.target.value)} placeholder="Коротко опиши идею"/></label><p className="modal-note">Предложение появится после проверки администратором.</p><button className="primary-button" type="submit">Отправить</button></form></div>}
 
-      {pendingDeckIndex !== null && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setPendingDeckIndex(null); }}><section className="modal session-modal" aria-labelledby="session-title" aria-modal="true" role="dialog"><button type="button" className="modal-close" onClick={() => setPendingDeckIndex(null)}>Закрыть</button><h2 id="session-title">Сколько вопросов?</h2><p className="modal-note">В наборе {cardBankLoaded ? decks[pendingDeckIndex]?.cards.length ?? 0 : deckCatalog[pendingDeckIndex]?.count ?? 260} заданий. Выбери короткую тренировку или пройди весь набор.</p><div className="session-length-options" role="group" aria-label="Количество вопросов">{([10, 15, 50, 260] as const).map((length) => <button type="button" key={length} aria-pressed={sessionLength === length} className={sessionLength === length ? "session-length-option selected" : "session-length-option"} onClick={() => setSessionLength(length)}><b>{length}</b><small>{length === 10 ? "Быстро" : length === 15 ? "Обычно" : length === 50 ? "Побольше" : "Вся книга"}</small></button>)}</div><button type="button" className="primary-button" onClick={beginSelectedDeck}>Начать · {questionCountLabel(sessionLength)}</button></section></div>}
+      {pendingDeckIndex !== null && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !startingDeck) setPendingDeckIndex(null); }}><section className="modal session-modal" aria-labelledby="session-title" aria-modal="true" role="dialog"><button type="button" className="modal-close" disabled={startingDeck} onClick={() => setPendingDeckIndex(null)}>Закрыть</button><h2 id="session-title">Сколько вопросов?</h2><p className="modal-note">Доступно новых вопросов: {pendingDeckRemaining}. Выбери короткую тренировку или все оставшиеся.</p><div className="session-length-options" role="group" aria-label="Количество вопросов">{pendingSessionOptions.map((option) => <button type="button" key={option.value} disabled={startingDeck} aria-pressed={sessionLength === option.value} className={sessionLength === option.value ? "session-length-option selected" : "session-length-option"} onClick={() => setSessionLength(option.value)}><b>{option.value}</b><small>{option.label}</small></button>)}</div><button type="button" className="primary-button" disabled={startingDeck} onClick={() => { void beginSelectedDeck(); }}>{startingDeck ? "Обновляю вопросы…" : `Начать · ${questionCountLabel(Math.min(sessionLength, pendingDeckRemaining))}`}</button></section></div>}
 
       {showSettings && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowSettings(false); }}><section className="modal settings-modal" aria-labelledby="settings-title"><button type="button" className="modal-close" onClick={() => setShowSettings(false)}>Закрыть</button><div className="settings-heading"><span className="settings-mark"><Icon name="settings"/></span><div><h2 id="settings-title">Настройки</h2><p>Настрой приложение под себя</p></div></div><div className="setting-card"><div className="setting-copy"><b>Оформление</b><small>Выбери удобную тему</small></div><div className="theme-switch" role="group" aria-label="Тема оформления"><button type="button" aria-pressed={theme === "light"} className={theme === "light" ? "selected" : ""} onClick={() => setTheme("light")}>Светлая</button><button type="button" aria-pressed={theme === "dark"} className={theme === "dark" ? "selected" : ""} onClick={() => setTheme("dark")}>Тёмная</button></div></div>{canModerate && <button className="settings-admin" type="button" onClick={openAdminPanel}><span className="admin-indicator"/><span className="settings-admin-copy"><b>Админка</b><small>Управление постами и аккаунтами</small></span><span className="settings-admin-open">Открыть →</span></button>}<button className="logout-button" type="button" onClick={logout}>Выйти из аккаунта</button></section></div>}
 
