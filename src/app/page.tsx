@@ -320,6 +320,11 @@ export default function Home() {
   const [shuffledCards, setShuffledCards] = useState<Flashcard[]>([]);
   const [questionIndex, setQuestionIndex] = useState(0);
   const [selectedAnswers, setSelectedAnswers] = useState<Record<number, SubmittedAnswer>>({});
+  const [quizFinished, setQuizFinished] = useState(false);
+  const [sessionCorrect, setSessionCorrect] = useState(0);
+  const [sessionIncorrect, setSessionIncorrect] = useState(0);
+  const [sessionPointsDelta, setSessionPointsDelta] = useState(0);
+  const [sessionWrongQuestions, setSessionWrongQuestions] = useState<Flashcard[]>([]);
   const [cardPoints, setCardPoints] = useState(0);
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
   const [leaderboardError, setLeaderboardError] = useState("");
@@ -853,6 +858,42 @@ export default function Home() {
   }
   const canModerate = isCloudAdmin;
 
+  function startDeck(index: number, navigateToCards = false) {
+    scoredQuestionIndexes.current = new Set();
+    setActiveDeck(index);
+    setShuffledCards(shuffleCards(decks[index].cards));
+    setQuestionIndex(0);
+    setSelectedAnswers({});
+    setQuizFinished(false);
+    setSessionCorrect(0);
+    setSessionIncorrect(0);
+    setSessionPointsDelta(0);
+    setSessionWrongQuestions([]);
+    if (navigateToCards) setSection("cards");
+  }
+
+  function retryWrongQuestions() {
+    if (!sessionWrongQuestions.length) return;
+    scoredQuestionIndexes.current = new Set();
+    setShuffledCards(shuffleCards(sessionWrongQuestions));
+    setQuestionIndex(0);
+    setSelectedAnswers({});
+    setQuizFinished(false);
+    setSessionCorrect(0);
+    setSessionIncorrect(0);
+    setSessionPointsDelta(0);
+    setSessionWrongQuestions([]);
+  }
+
+  function returnToDecks() {
+    scoredQuestionIndexes.current = new Set();
+    setActiveDeck(null);
+    setShuffledCards([]);
+    setQuestionIndex(0);
+    setSelectedAnswers({});
+    setQuizFinished(false);
+  }
+
   if (!authReady) return <main className="mobile-app auth-loading" aria-label="Загрузка"/>;
 
   if (!isAuthenticated) return (
@@ -916,7 +957,7 @@ export default function Home() {
         {section === "home" && <>
           <section className="content-section">
             <div className="section-title"><div><b>Повторение</b><small>Выбери набор вопросов</small></div><button onClick={() => setSection("cards")}>Все</button></div>
-            <div className="home-decks">{decks.map((deck, index) => <button className="glass-row" key={deck.title} onClick={() => { scoredQuestionIndexes.current = new Set(); setSection("cards"); setActiveDeck(index); setShuffledCards(shuffleCards(deck.cards)); setQuestionIndex(0); setSelectedAnswers({}); }}><span className="row-copy"><b>{deck.title}</b><small>{deck.subject} · {questionCountLabel(deck.cards.length)}</small></span><span className="row-action">Открыть</span></button>)}</div>
+            <div className="home-decks">{decks.map((deck, index) => <button className="glass-row" key={deck.title} onClick={() => startDeck(index, true)}><span className="row-copy"><b>{deck.title}</b><small>{deck.subject} · {questionCountLabel(deck.cards.length)}</small></span><span className="row-action">Открыть</span></button>)}</div>
           </section>
           <section className="content-section">
             <div className="section-title"><div><b>Предложения</b><small>{ideas.length ? `${ideas.length} предложений` : "Пока пусто"}</small></div><button onClick={() => setSection("ideas")}>Открыть</button></div>
@@ -925,7 +966,16 @@ export default function Home() {
         </>}
 
         {section === "cards" && <section className="content-section">
-          {!currentQuestion ? (
+          {quizFinished ? (
+            <div className="quiz-panel quiz-finish-panel">
+              <div className="quiz-finish-heading"><span>Тренировка завершена</span><h2>{decks[activeDeck!].subject}</h2></div>
+              <div className="quiz-finish-score"><small>Изменение счёта</small><b className={sessionPointsDelta < 0 ? "negative" : "positive"}>{sessionPointsDelta > 0 ? "+" : sessionPointsDelta < 0 ? "−" : ""}{formatPoints(Math.abs(sessionPointsDelta))}</b></div>
+              <div className="quiz-finish-stats"><div><b>{sessionCorrect}</b><small>верных</small></div><div><b>{sessionIncorrect}</b><small>ошибок</small></div><div><b>{shuffledCards.length ? Math.round((sessionCorrect / shuffledCards.length) * 100) : 0}%</b><small>точность</small></div></div>
+              {sessionWrongQuestions.length ? <p className="quiz-finish-note">Ошибки собраны отдельно — их можно пройти ещё раз.</p> : <p className="quiz-finish-note">Без ошибок. Отличная работа.</p>}
+              {sessionWrongQuestions.length > 0 && <button className="next-question-button" onClick={retryWrongQuestions}>Повторить ошибки <span aria-hidden="true">→</span></button>}
+              <button className="back-link" onClick={returnToDecks}>К наборам</button>
+            </div>
+          ) : !currentQuestion ? (
             <>
               <div className="card-rank-card">
                 <div className="card-rank-heading"><div><small>Звание за карточки</small><b>{cardRank.name}</b></div><div className="rank-heading-actions"><span>Счёт: {cardPoints}</span><button type="button" className="rank-leaderboard-button" aria-label="Открыть таблицу лидеров" title="Таблица лидеров" onClick={() => setShowLeaderboard(true)}><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M8 4h8v5a4 4 0 0 1-8 0V4Z"/><path d="M8 6H5v2a4 4 0 0 0 4 4m7-6h3v2a4 4 0 0 1-4 4M12 13v5m-4 2h8m-6-2h4"/></svg></button></div></div>
@@ -933,7 +983,7 @@ export default function Home() {
                 <small className="rank-rule">Верный ответ: +1 · ошибка: −2</small>
               </div>
               <div className="home-decks">
-                {decks.map((deck, index) => <button className="glass-row" key={deck.title} onClick={() => { scoredQuestionIndexes.current = new Set(); setActiveDeck(index); setShuffledCards(shuffleCards(deck.cards)); setQuestionIndex(0); setSelectedAnswers({}); }}>
+                {decks.map((deck, index) => <button className="glass-row" key={deck.title} onClick={() => startDeck(index)}>
                   <span className="row-copy"><b>{deck.title}</b><small>{deck.subject} · {questionCountLabel(deck.cards.length)}</small></span>
                   <span className="row-action">Начать</span>
                 </button>)}
@@ -971,6 +1021,12 @@ export default function Home() {
                           const delta = optionIndex === question.answer ? 1 : -2;
                           const totalAfter = cardPointsRef.current + delta;
                           cardPointsRef.current = totalAfter;
+                          setSessionPointsDelta((current) => current + delta);
+                          if (delta > 0) setSessionCorrect((current) => current + 1);
+                          else {
+                            setSessionIncorrect((current) => current + 1);
+                            setSessionWrongQuestions((current) => [...current, question]);
+                          }
                           setSelectedAnswers((current) => ({ ...current, [absoluteIndex]: { optionIndex, delta, totalAfter } }));
                           setCardPoints(totalAfter);
                         }}
@@ -991,20 +1047,17 @@ export default function Home() {
               {answeredCurrentQuestion ? (
                 <button className="next-question-button" onClick={() => {
                   if (questionIndex + 1 >= shuffledCards.length) {
-                    scoredQuestionIndexes.current = new Set();
-                    setShuffledCards(shuffleCards(decks[activeDeck!].cards));
-                    setQuestionIndex(0);
-                    setSelectedAnswers({});
+                    setQuizFinished(true);
                   } else {
                     setQuestionIndex((index) => index + 1);
                     setSelectedAnswers({});
                   }
                 }}>
-                  {questionIndex + 1 >= shuffledCards.length ? "Перемешать и начать заново" : "Далее"}
+                  {questionIndex + 1 >= shuffledCards.length ? "Посмотреть результат" : "Далее"}
                   <span aria-hidden="true">→</span>
                 </button>
               ) : <p className="quiz-batch-hint">Выбери вариант ответа. После этого появится кнопка «Далее».</p>}
-              <button className="back-link" onClick={() => { scoredQuestionIndexes.current = new Set(); setActiveDeck(null); setShuffledCards([]); setSelectedAnswers({}); }}>К наборам</button>
+              <button className="back-link" onClick={returnToDecks}>К наборам</button>
             </div>
           )}
         </section>}
