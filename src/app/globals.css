@@ -457,6 +457,31 @@ html[data-theme="dark"] .bottom-tab.active { background: transparent; color: #de
 .modal-close { min-height: 40px; font-size: 11px; }
 .admin-row-copy small { font-size: 10px; }
 
+.section-title > button.suggest-plus,
+.suggest-plus {
+  width: 42px;
+  min-width: 42px;
+  min-height: 42px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  flex: none;
+  border: 1px solid rgba(255,255,255,.82);
+  border-radius: 15px;
+  color: var(--accent-dark);
+  background: rgba(255,255,255,.48);
+  box-shadow: 0 8px 20px rgba(46,39,82,.09), inset 0 1px 0 rgba(255,255,255,.92);
+  backdrop-filter: blur(16px) saturate(155%);
+  -webkit-backdrop-filter: blur(16px) saturate(155%);
+  transition: transform .22s ease, background-color .22s ease, box-shadow .22s ease;
+}
+.suggest-plus svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+.suggest-plus:hover { transform: translateY(-1px); box-shadow: 0 11px 24px rgba(46,39,82,.13), inset 0 1px 0 rgba(255,255,255,.95); }
+.suggest-plus:active { transform: scale(.94); }
+.suggest-plus:focus-visible { outline: 3px solid rgba(142,124,240,.4); outline-offset: 3px; }
+html[data-theme="dark"] .suggest-plus { border-color: rgba(232,226,255,.2); color: #c5baff; background: rgba(67,61,88,.56); box-shadow: 0 8px 20px rgba(0,0,0,.2), inset 0 1px 0 rgba(255,255,255,.12); }
+.session-length-options { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
 }

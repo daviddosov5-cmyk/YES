@@ -11,9 +11,11 @@ type CloudIdea = { id: string; title: string; details: string; category: string;
 type CloudMember = { user_id: string; display_name: string; created_at: string; post_count: number };
 type AdminTab = "posts" | "accounts";
 type PendingAdminDelete = { kind: "post" | "account"; id: string; label: string };
-type Flashcard = { prompt: string; options: string[]; answer: number; explanation: string };
+type Flashcard = { id: string; prompt: string; options: string[]; explanation: string; topic: string };
+type CardDeck = { subject: string; title: string; count: number; cards: Flashcard[] };
 type CardRank = { name: string; minPoints: number; nextRank: { name: string; minPoints: number } | null };
-type SubmittedAnswer = { optionIndex: number; delta: number; totalAfter: number };
+type SubmittedAnswer = { optionIndex: number; correctOptionIndex: number; delta: number; totalAfter: number; alreadyAnswered: boolean };
+type CardQuestionRow = { question_id: string; prompt: string; options: string[]; explanation: string; topic: string };
 type LeaderboardEntry = { rank_position: number; display_name: string; points: number; is_current_user: boolean };
 type IconName = "home" | "cards" | "activities" | "ideas" | "profile" | "settings";
 type AuthMode = "login" | "register" | "recover";
@@ -103,70 +105,11 @@ function fromCloudIdea(idea: CloudIdea): Idea {
   return { id: idea.id, title: idea.title, details: idea.details, category: idea.category, votes: idea.votes, status: idea.status === "approved" ? "Одобрено" : "На проверке", author: idea.author_name, authorId: idea.author_id };
 }
 
-const decks: { subject: string; title: string; cards: Flashcard[] }[] = [
-  { subject: "Математика", title: "Часть 1 · дроби и отношения", cards: [
-    { prompt: "Какое число делится на 9?", options: ["124", "153", "172"], answer: 1, explanation: "Сумма цифр 153 равна 9, поэтому число делится на 9." },
-    { prompt: "Сократи отношение 18 : 24.", options: ["2 : 3", "3 : 4", "4 : 5"], answer: 1, explanation: "Оба числа делим на 6: 18 : 24 = 3 : 4." },
-    { prompt: "Сколько будет 25% от 80?", options: ["20", "25", "40"], answer: 0, explanation: "25% — это четверть числа. 80 ÷ 4 = 20." },
-    { prompt: "Сколько составляет 15% от 200?", options: ["15", "30", "45"], answer: 1, explanation: "200 × 0,15 = 30." },
-    { prompt: "Раздели 40 в отношении 3 : 5.", options: ["15 и 25", "12 и 28", "20 и 20"], answer: 0, explanation: "Всего 3 + 5 = 8 частей. Одна часть — 40 ÷ 8 = 5, значит части равны 15 и 25." },
-    { prompt: "Найди x: 4 : 6 = x : 18.", options: ["10", "12", "14"], answer: 1, explanation: "6 увеличили в 3 раза, значит 4 тоже умножаем на 3: x = 12." },
-    { prompt: "3 кг конфет стоят 2400 тг. Сколько стоят 5 кг по той же цене?", options: ["3600 тг", "4000 тг", "4800 тг"], answer: 1, explanation: "Цена за килограмм — 2400 ÷ 3 = 800 тг. Тогда 5 кг стоят 4000 тг." },
-    { prompt: "6 рабочих выполняют работу за 8 дней. За сколько дней справятся 12 рабочих с той же скоростью?", options: ["4 дня", "8 дней", "16 дней"], answer: 0, explanation: "Рабочих стало вдвое больше, поэтому времени понадобится вдвое меньше: 8 ÷ 2 = 4 дня." },
-    { prompt: "На карте масштаб 1 : 100 000. Чему соответствуют 3 см на карте?", options: ["300 м", "3 км", "30 км"], answer: 1, explanation: "1 см соответствует 100 000 см, то есть 1 км. Поэтому 3 см — это 3 км." },
-    { prompt: "Как найти длину окружности через радиус r?", options: ["C = 2πr", "C = πr²", "C = r + 2"], answer: 0, explanation: "Длина окружности равна удвоенному радиусу, умноженному на π: C = 2πr." },
-    { prompt: "Какое число противоположно числу −12?", options: ["−12", "0", "12"], answer: 2, explanation: "Противоположные числа отличаются только знаком: числу −12 противоположно 12." },
-    { prompt: "Чему равен модуль числа −9?", options: ["−9", "0", "9"], answer: 2, explanation: "Модуль — расстояние до нуля на координатной прямой, поэтому |−9| = 9." },
-    { prompt: "Какое число больше?", options: ["−7", "−3", "Они равны"], answer: 1, explanation: "На координатной прямой −3 находится правее −7, значит −3 больше." },
-    { prompt: "Вычисли: −5 + (−2).", options: ["−7", "−3", "7"], answer: 0, explanation: "При сложении двух отрицательных чисел складываем модули и ставим минус: 5 + 2 = 7." },
-    { prompt: "Вычисли: −8 + 3.", options: ["−11", "−5", "5"], answer: 1, explanation: "Вычитаем меньший модуль из большего: 8 − 3 = 5. Ставим знак числа с большим модулем: −5." },
-    { prompt: "Упрости выражение: 7a − 3a + 2.", options: ["4a + 2", "10a + 2", "4a − 2"], answer: 0, explanation: "Собираем подобные слагаемые: 7a − 3a = 4a. Получаем 4a + 2." },
-  ] },
-  { subject: "Русский язык", title: "Часть 1 · слова и пунктуация", cards: [
-    { prompt: "Что называют сложным существительным?", options: ["Существительное с двумя или более корнями", "Существительное только с приставкой", "Любое длинное существительное"], answer: 0, explanation: "В учебнике сложные существительные определяются как слова с двумя или более корнями." },
-    { prompt: "Какая соединительная гласная обычно пишется после твёрдого согласного в сложном слове?", options: ["О", "Е", "И"], answer: 0, explanation: "Например: пароход, самолёт. После твёрдого согласного пишется соединительная о." },
-    { prompt: "Как правильно написать слово от «пеший» и «ходить»?", options: ["Пешоход", "Пешеход", "Пешиход"], answer: 1, explanation: "В слове «пешеход» после мягкого согласного используется соединительная е." },
-    { prompt: "Как образовано слово «кафе-мороженое»?", options: ["Соединены два самостоятельных слова", "К слову добавили приставку", "Сложили два глагола"], answer: 0, explanation: "В учебнике это пример сложного существительного, образованного соединением слов «кафе» и «мороженое»." },
-    { prompt: "Как образовано слово «медсестра»?", options: ["Начальная часть слова + целое слово", "Два слова соединили гласной о", "Сложили два прилагательных"], answer: 0, explanation: "«Медсестра» образовано из начальной части слова «медицинская» и целого слова «сестра»." },
-    { prompt: "Какое предложение оформлено правильно?", options: ["Кстати, музей открыт сегодня.", "Кстати музей, открыт сегодня.", "Кстати музей открыт, сегодня."], answer: 0, explanation: "Вводное слово «кстати» отделяется запятой." },
-    { prompt: "Что обычно выражают вводные слова?", options: ["Отношение говорящего к сообщению", "Только место действия", "Только признак предмета"], answer: 0, explanation: "Вводные слова помогают показать отношение говорящего или источник сообщения." },
-    { prompt: "Какое вводное слово показывает неуверенность?", options: ["Конечно", "Кажется", "Во-первых"], answer: 1, explanation: "«Кажется» показывает, что говорящий не полностью уверен в сообщении." },
-    { prompt: "Как правильно расставить запятые?", options: ["По-моему, поезд уже приехал.", "По-моему поезд, уже приехал.", "По-моему поезд уже, приехал."], answer: 0, explanation: "Вводное сочетание «по-моему» отделяется запятой." },
-    { prompt: "Какое сочетание указывает, откуда получена информация?", options: ["По слухам", "Очень быстро", "Высокое здание"], answer: 0, explanation: "Сочетание «по слухам» указывает на источник сообщения и может быть вводным." },
-    { prompt: "Символом какого города назван Байтерек в учебнике?", options: ["Астаны", "Алматы", "Тараза"], answer: 0, explanation: "В тексте учебника сказано: «Байтерек — символ Астаны»." },
-    { prompt: "В каком городе находится Хан Шатыр по тексту учебника?", options: ["В Астане", "В Семее", "В Костанае"], answer: 0, explanation: "В учебнике Хан Шатыр описан как сооружение в Астане." },
-  ] },
-  { subject: "Английский язык", title: "Laser A1+ · Grade 6", cards: [
-    { prompt: "Выбери правильный вариант: Mira and Dana ___ friends.", options: ["am", "is", "are"], answer: 2, explanation: "С двумя людьми используем форму глагола be — are." },
-    { prompt: "Выбери правильный вариант: He ___ a sister.", options: ["have got", "has got", "is got"], answer: 1, explanation: "С he используется форма has got." },
-    { prompt: "Заполни пропуск: This is ___ brother.", options: ["my", "me", "mine"], answer: 0, explanation: "Перед существительным нужен притяжательный определитель my: my brother." },
-    { prompt: "Look! They ___ football now.", options: ["play", "are playing", "played"], answer: 1, explanation: "Действие происходит сейчас, поэтому используем Present Continuous: are playing." },
-    { prompt: "My brother ___ breakfast at seven every day.", options: ["have", "has", "having"], answer: 1, explanation: "Для привычек используется Present Simple. С he/she/it к глаголу обычно добавляется -s." },
-    { prompt: "Have you ever ___ to a museum?", options: ["been", "be", "went"], answer: 0, explanation: "В Present Perfect после have используем третью форму глагола: been." },
-    { prompt: "She speaks very ___.", options: ["slow", "slowly", "slower"], answer: 1, explanation: "Наречие slowly описывает, как она говорит." },
-    { prompt: "We ___ visit the museum tomorrow. Мы уже составили план.", options: ["are going to", "went to", "are"], answer: 0, explanation: "Для заранее составленного плана используем be going to." },
-    { prompt: "I think it ___ rain tomorrow.", options: ["will", "was", "has"], answer: 0, explanation: "Will используется для предположения о будущем." },
-    { prompt: "They ___ to Almaty last summer.", options: ["go", "went", "going"], answer: 1, explanation: "Last summer указывает на Past Simple. Неправильная форма go — went." },
-    { prompt: "A train is ___ than a bicycle.", options: ["fast", "faster", "fastest"], answer: 1, explanation: "Для сравнения двух предметов используем сравнительную степень faster." },
-    { prompt: "This is the ___ building in the city.", options: ["tall", "taller", "tallest"], answer: 2, explanation: "Перед превосходной степенью обычно стоит the: the tallest." },
-    { prompt: "You ___ drink some water when you are thirsty.", options: ["should", "shouldn't", "couldn't"], answer: 0, explanation: "Should используют, когда дают совет." },
-    { prompt: "How ___ water do you need?", options: ["many", "much", "a few"], answer: 1, explanation: "Water — неисчисляемое существительное. С ним задаём вопрос how much." },
-    { prompt: "There aren't ___ apples in the bag.", options: ["some", "any", "much"], answer: 1, explanation: "В отрицательном предложении с исчисляемым существительным во множественном числе используем any." },
-    { prompt: "The old bridge ___ in 1990.", options: ["built", "was built", "is building"], answer: 1, explanation: "В пассивном залоге Past Simple используем was/were + третью форму: was built." },
-  ] },
+const deckCatalog: { subject: string; title: string; count: number }[] = [
+  { subject: "math", title: "Часть 1 · дроби и отношения", count: 260 },
+  { subject: "russian", title: "Часть 1 · слова и пунктуация", count: 260 },
+  { subject: "english", title: "Laser A1+ · Grade 6", count: 260 },
 ];
-
-type CardRow = [prompt: string, correct: string, wrongOne: string, wrongTwo: string, explanation: string];
-
-function addCardsToDeck(deckIndex: number, rows: CardRow[]) {
-  const cards = rows.map(([prompt, correct, wrongOne, wrongTwo, explanation], index) => {
-    const choices = [correct, wrongOne, wrongTwo];
-    const shift = index % choices.length;
-    const options = [...choices.slice(shift), ...choices.slice(0, shift)];
-    return { prompt, options, answer: (choices.length - shift) % choices.length, explanation };
-  });
-  decks[deckIndex].cards.push(...cards);
-}
 
 function shuffleCards(cards: Flashcard[]) {
   const shuffled = [...cards];
@@ -180,130 +123,23 @@ function shuffleCards(cards: Flashcard[]) {
 function questionCountLabel(count: number) {
   const lastTwo = count % 100;
   const last = count % 10;
-  if (lastTwo >= 11 && lastTwo <= 14) return `${count} вопросов`;
-  if (last === 1) return `${count} вопрос`;
-  if (last >= 2 && last <= 4) return `${count} вопроса`;
-  return `${count} вопросов`;
+  if (lastTwo >= 11 && lastTwo <= 14) return String(count) + " вопросов";
+  if (last === 1) return String(count) + " вопрос";
+  if (last >= 2 && last <= 4) return String(count) + " вопроса";
+  return String(count) + " вопросов";
+}
+
+function deckCountLabel(remaining: number, total: number, loaded: boolean) {
+  return loaded ? `Осталось ${remaining} из ${total}` : `${total} вопросов`;
 }
 
 function isFifteenMinuteIdea(idea: Idea) {
   return idea.category.trim().toLocaleLowerCase("ru-RU").replace(/[ё]/g, "е") === "15 минутка";
 }
 
-addCardsToDeck(0, [
-  ["Сократи отношение 14 : 21.", "2 : 3", "3 : 2", "7 : 21", "Раздели оба числа на 7: получатся 2 и 3."],
-  ["45 составляет сколько процентов от 180?", "25%", "40%", "45%", "45 ÷ 180 × 100% = 25%."],
-  ["Найди 35% от 200.", "70", "35", "65", "200 × 0,35 = 70."],
-  ["12 — это сколько процентов от 48?", "25%", "4%", "40%", "12 ÷ 48 × 100% = 25%."],
-  ["Найди число, если 30% от него равны 24.", "80", "72", "90", "24 ÷ 0,3 = 80."],
-  ["Найди x: 6 : 9 = x : 21.", "14", "12", "18", "9 умножили на 7/3, поэтому 6 тоже умножаем на 7/3: x = 14."],
-  ["Раздели 72 в отношении 5 : 7.", "30 и 42", "35 и 37", "24 и 48", "Всего 12 частей; одна часть равна 72 ÷ 12 = 6."],
-  ["4 кг яблок стоят 1200 тг. Сколько стоят 7 кг по той же цене?", "2100 тг", "1800 тг", "2400 тг", "1 кг стоит 300 тг; 7 × 300 = 2100 тг."],
-  ["Три одинаковых насоса наполняют бассейн за 12 часов. За сколько справятся шесть таких насосов?", "6 часов", "24 часа", "9 часов", "Насосов вдвое больше, значит время вдвое меньше."],
-  ["Масштаб карты 1 : 50 000. Какое расстояние на местности соответствует 4 см?", "2 км", "20 км", "200 м", "4 × 50 000 = 200 000 см = 2 км."],
-  ["Какова длина окружности радиуса 7 см?", "14π см", "7π см", "49π см", "Используем формулу C = 2πr: 2π × 7 = 14π."],
-  ["Чему равна длина окружности диаметром 10 см?", "10π см", "20π см", "5π см", "Формула через диаметр: C = πd."],
-  ["Куртка стоила 5000 тг. Скидка — 20%. Сколько она стоит после скидки?", "4000 тг", "4500 тг", "3000 тг", "Скидка 1000 тг, поэтому 5000 − 1000 = 4000 тг."],
-  ["Раздели 42 в отношении 2 : 5.", "12 и 30", "14 и 28", "10 и 32", "Всего 7 частей по 6: 2 × 6 = 12 и 5 × 6 = 30."],
-  ["Запиши десятичную дробь 0,4 в процентах.", "40%", "4%", "400%", "Чтобы перевести дробь в проценты, умножаем на 100."],
-  ["Найди x: 3 : 4 = 15 : x.", "20", "16", "12", "3 увеличили в 5 раз, значит 4 тоже умножаем на 5."],
-  ["Какое число больше: −8 или −2?", "−2", "−8", "Они равны", "На координатной прямой −2 находится правее −8."],
-  ["Вычисли: −8 + 13.", "5", "−21", "21", "Числа разных знаков: 13 − 8 = 5, знак положительный."],
-  ["Вычисли: 7 − (−4).", "11", "3", "−11", "Вычитание отрицательного числа заменяем сложением: 7 + 4."],
-  ["Вычисли: (−3) × (−6).", "18", "−18", "9", "Произведение двух отрицательных чисел положительное."],
-  ["Вычисли: −42 ÷ 6.", "−7", "7", "−8", "Отрицательное число делим на положительное — результат отрицательный."],
-  ["Вычисли: −1,5 + 2,7.", "1,2", "−4,2", "4,2", "Вычитаем модули: 2,7 − 1,5 = 1,2; знак положительный."],
-  ["Вычисли: 2/3 + 1/6.", "5/6", "3/9", "1/2", "2/3 = 4/6, значит 4/6 + 1/6 = 5/6."],
-  ["Вычисли: 3/4 ÷ 1/2.", "3/2", "3/8", "2/3", "Деление на дробь заменяем умножением на обратную: 3/4 × 2."],
-  ["Реши уравнение: x − 8 = 3.", "11", "−5", "5", "Прибавим 8 к обеим частям: x = 3 + 8."],
-  ["Вычисли: −2 × (3 − 5).", "4", "−4", "16", "Сначала скобки: 3 − 5 = −2; затем (−2) × (−2) = 4."],
-  ["Чему равен модуль числа −17?", "17", "−17", "0", "Модуль — расстояние до нуля, оно не бывает отрицательным."],
-  ["Какое число наименьшее: −1,2; 0; 1?", "−1,2", "0", "1", "Наименьшее число находится левее остальных на координатной прямой."],
-  ["Какое число стоит непосредственно справа от −4 на координатной прямой?", "−3", "−5", "4", "При движении вправо числа увеличиваются на единицу."],
-  ["Какое из чисел является рациональным?", "−2,5", "√2", "π", "−2,5 можно записать как дробь −5/2."],
-  ["Найди 5/6 от 36.", "30", "6", "25", "36 ÷ 6 × 5 = 30."],
-  ["Автобус проехал 150 км за 3 часа. Какова его средняя скорость?", "50 км/ч", "45 км/ч", "75 км/ч", "Скорость равна расстоянию, делённому на время: 150 ÷ 3."],
-  ["Найди 80% от 65.", "52", "13", "58", "0,8 × 65 = 52."],
-  ["В кружке 30 ребят. 40% пришли в библиотеку. Сколько это ребят?", "12", "18", "15", "30 × 0,4 = 12 ребят."],
-]);
-
-addCardsToDeck(1, [
-  ["Какое слово является вводным в предложении «К счастью, дождь закончился»?", "К счастью", "Дождь", "Закончился", "Сочетание «к счастью» выражает отношение говорящего и отделяется запятой."],
-  ["Какое вводное слово указывает на порядок мыслей?", "Во-первых", "Кажется", "К счастью", "«Во-первых» помогает перечислять мысли по порядку."],
-  ["Где нужна запятая?", "Кажется, поезд уже приехал.", "Кажется поезд, уже приехал.", "Кажется поезд уже, приехал.", "Вводное слово «кажется» отделяется запятой."],
-  ["В каком слове два корня?", "Самолёт", "Подводный", "Лесной", "В слове «самолёт» соединены две основы: сам и лет."],
-  ["Как пишется слово со значением «человек, который водит экскурсии»?", "Экскурсовод", "Экскурсо-вод", "Экскурсавод", "Слово «экскурсовод» пишется слитно с соединительной гласной о."],
-  ["Выбери сложное существительное, связанное с путешествиями.", "Пароход", "Пароходный", "Переплыть", "«Пароход» — существительное с двумя корнями."],
-  ["В каком предложении есть обращение?", "Ребята, начнём экскурсию.", "Ребята начали экскурсию.", "Мы увидели ребят.", "Слово «ребята» называет тех, к кому обращаются, поэтому отделяется запятой."],
-  ["Какое предложение побудительное?", "Откройте, пожалуйста, страницу.", "Страница открыта.", "Кто открыл страницу?", "В побудительном предложении содержится просьба или приказ."],
-  ["Какой знак ставится в конце вопросительного предложения?", "Вопросительный знак", "Точка с запятой", "Двоеточие", "Вопросительное предложение заканчивается знаком вопроса."],
-  ["Какой частью речи является слово «древний»?", "Прилагательное", "Существительное", "Наречие", "«Древний» обозначает признак предмета и отвечает на вопрос какой?"],
-  ["Какое слово — подлежащее в предложении «Семья хранит традиции»?", "Семья", "Хранит", "Традиции", "Семья — подлежащее: именно она выполняет действие хранит."],
-  ["Какое слово является глаголом?", "Путешествовать", "Путешествие", "Путешественник", "«Путешествовать» обозначает действие и отвечает на вопрос что делать?"],
-  ["Какое слово отвечает на вопрос «как?»", "Бережно", "Бережный", "Бережность", "«Бережно» — наречие, оно отвечает на вопрос как?"],
-  ["Как правильно написать: «древне… цивилизация»?", "Древняя цивилизация", "Древний цивилизация", "Древнея цивилизация", "С существительным женского рода «цивилизация» согласуется прилагательное «древняя»."],
-  ["Выбери правильное написание частицы не с глаголом.", "Не забывай", "Незабывай", "Не-забывай", "Частица «не» с глаголами обычно пишется раздельно."],
-  ["Какое предложение сложное?", "Солнце скрылось, и город зажёг огни.", "Город зажёг огни.", "Яркие огни города.", "В предложении две грамматические основы, соединённые союзом «и»."],
-  ["Какой союз соединяет однородные члены в предложении «Мы увидели музеи и парки»?", "И", "Мы", "Увидели", "Союз «и» связывает однородные дополнения «музеи» и «парки»."],
-  ["Какой знак ставится перед союзом в сложном предложении «Стемнело, и зажглись фонари»?", "Запятая", "Апостроф", "Дефис", "Между частями сложносочинённого предложения обычно ставится запятая."],
-  ["Выбери слово с проверяемой безударной гласной: «л…сной».", "Лесной", "Лисной", "Лосной", "Проверочное слово «лес» помогает написать букву е."],
-  ["В каком слове пишется разделительный мягкий знак?", "Семья", "Семя", "Семяна", "В слове «семья» мягкий знак разделяет согласный и гласный звуки."],
-  ["Как правильно: «в течение экскурсии» или «в течении экскурсии»?", "В течение экскурсии", "В течении экскурсии", "В теченье экскурсии", "Предлог «в течение» со значением времени пишется на конце с е."],
-  ["Найди местоимение в предложении «Они посетили музей».", "Они", "Посетили", "Музей", "«Они» указывает на лиц и заменяет существительное."],
-  ["Какое слово является синонимом к слову «смелый»?", "Храбрый", "Тихий", "Узкий", "Слова «смелый» и «храбрый» близки по значению."],
-  ["Выбери антоним к слову «древний».", "Современный", "Старинный", "Прошлый", "«Современный» имеет противоположное значение слову «древний»."],
-  ["Как пишется «по-моему» в значении «я так думаю»?", "Через дефис", "Слитно", "Раздельно", "Наречие «по-моему» пишется через дефис."],
-  ["Какая часть слова стоит после корня?", "Суффикс", "Приставка", "Окончание", "Суффикс находится после корня и перед окончанием."],
-  ["Какое слово образовано приставочным способом от слова «ехать»?", "Приехать", "Поездка", "Езда", "В слове «приехать» к корню добавлена приставка при-."],
-  ["Какой падеж у слова «Астану» в предложении «Мы посетили Астану»?", "Винительный", "Именительный", "Творительный", "Посетили что? Астану — винительный падеж."],
-  ["Какой род у существительного «путешествие»?", "Средний", "Мужской", "Женский", "Существительные на -е обычно относятся к среднему роду; «путешествие» — средний род."],
-  ["Как правильно написать имя и отчество в обращении?", "Здравствуйте, Айгуль Сериковна!", "Здравствуйте Айгуль Сериковна.", "Здравствуйте: Айгуль Сериковна?", "Обращение отделяется запятой; в конце приветствия уместен восклицательный знак."],
-  ["Как называется главная часть грамматической основы, которая отвечает на вопрос «что делает предмет?»", "Сказуемое", "Подлежащее", "Определение", "Сказуемое сообщает, что делает предмет или каков он."],
-  ["Найди подлежащее: «Старый город привлекает туристов».", "Город", "Привлекает", "Туристов", "Подлежащее называет того, кто действует: город привлекает."],
-  ["В какой строке все слова — существительные?", "Река, город, праздник", "Красивый, древний, новый", "Плывёт, строит, празднует", "Река, город и праздник называют предметы или явления."],
-  ["Какое слово пишется с НЕ раздельно?", "Не был", "Небрежный", "Неправда", "С глаголом «был» частица не пишется раздельно."],
-  ["Как правильно оформить прямую речь: мама сказала __ «Мы скоро вернёмся»?", "Двоеточие", "Запятую", "Тире после кавычек", "Перед прямой речью после слов автора ставится двоеточие."],
-  ["Какая форма множественного числа у слова «путешествие»?", "Путешествия", "Путешествии", "Путешествие", "Форма множественного числа в именительном падеже — путешествия."],
-  ["Какой знак ставится в конце повествовательного предложения?", "Точка", "Вопросительный знак", "Двоеточие", "Обычное повествовательное предложение заканчивается точкой."],
-  ["Какой стиль речи чаще используют в учебнике, чтобы объяснять правила и факты?", "Научный", "Разговорный", "Письмо другу", "В учебных объяснениях используют точные термины и сведения — признаки научного стиля."],
-]);
-
-addCardsToDeck(2, [
-  ["Choose the correct form: I ___ got two cousins.", "have", "has", "am", "Use have got with I."],
-  ["Choose the correct form: My parents ___ at home now.", "are", "is", "am", "Parents is plural, so use are."],
-  ["Complete: This is ___ sister. (he)", "his", "him", "he", "The possessive adjective for he is his."],
-  ["Choose the correct pronoun: Anna is my friend. ___ is kind.", "She", "Her", "Hers", "Use the subject pronoun she before the verb."],
-  ["Choose the correct form: We ___ watching a film now.", "are", "is", "be", "Present Continuous uses am/is/are + verb-ing; with we, use are."],
-  ["Complete: Look! The dog ___ in the garden.", "is running", "runs", "run", "Look! signals an action happening now, so use Present Continuous."],
-  ["Choose the correct question: ___ you ever visited a castle?", "Have", "Did", "Are", "Present Perfect questions begin with have/has."],
-  ["Complete: She has never ___ sushi.", "eaten", "ate", "eat", "After has, use the past participle: eaten."],
-  ["Choose the adverb: He plays the piano ___.", "beautifully", "beautiful", "beauty", "An adverb describes how he plays; beautifully is an adverb."],
-  ["Choose the correct sentence about a habit.", "We usually walk to school.", "We are usually walk to school.", "We usually walking to school.", "Use Present Simple for habits; usually often comes before the main verb."],
-  ["Choose the correct form: My brother ___ football on Fridays.", "plays", "play", "is play", "With he/she/it in Present Simple, add -s to most verbs."],
-  ["Choose the frequency adverb meaning 0%.", "Never", "Sometimes", "Usually", "Never means not at any time, or 0% of the time."],
-  ["Complete the plan: We ___ visit the science museum tomorrow.", "are going to", "went to", "have", "Use be going to for a planned future intention."],
-  ["Choose the prediction: I think our team ___ win.", "will", "did", "is", "Will is used for predictions about the future."],
-  ["Complete: They ___ dinner when I called.", "were having", "are having", "have", "An action in progress at a past time uses Past Continuous: were + verb-ing."],
-  ["When I was six, I ___ swim very well.", "could", "can", "must", "Could describes an ability in the past."],
-  ["Choose the regular Past Simple form: They ___ the classroom last week.", "cleaned", "cleans", "cleaning", "For a regular verb, add -ed to make the Past Simple."],
-  ["Complete: She ___ to the library last Saturday.", "went", "goes", "has go", "Go is irregular; its Past Simple form is went."],
-  ["Choose the correct question word: ___ do you live? — In Astana.", "Where", "When", "Who", "Where asks about a place."],
-  ["Choose the comparative form of small.", "Smaller", "Smallest", "More small", "For most short adjectives, add -er to make the comparative."],
-  ["Complete: This is the ___ book in the series.", "most exciting", "more exciting", "excitingest", "Long adjectives usually form the superlative with the most."],
-  ["Choose the correct form: You ___ wear a helmet when you ride a bike.", "should", "shouldn't", "couldn't", "Should gives advice or recommends something."],
-  ["Choose the rule: Students ___ be quiet in the library.", "must", "shouldn't", "could", "Must expresses a strong rule or obligation."],
-  ["Complete: There is ___ milk in the fridge.", "some", "many", "a few", "Milk is uncountable; some is natural in a positive sentence."],
-  ["Choose the question: ___ apples are there?", "How many", "How much", "How often", "Apples are countable, so ask how many."],
-  ["Choose the question: ___ water is in the bottle?", "How much", "How many", "How old", "Water is uncountable, so ask how much."],
-  ["Complete: There aren't ___ chairs in the room.", "any", "some", "much", "Any is commonly used in negative sentences with plural countable nouns."],
-  ["Choose the article: I saw ___ elephant at the zoo.", "an", "a", "the", "Use an before a singular noun that begins with a vowel sound."],
-  ["Choose the plural of child.", "Children", "Childs", "Childes", "Child has the irregular plural form children."],
-  ["Complete: The books are ___ the table.", "on", "at", "between", "On describes something resting on the surface of the table."],
-  ["Choose the preposition: Our English lesson starts ___ Monday.", "on", "in", "at", "Use on with days of the week."],
-  ["Choose the correct first conditional: If it rains, we ___ at home.", "will stay", "stayed", "would stayed", "First conditional: if + Present Simple, will + base verb."],
-  ["Choose the correct form: You ___ finish your homework before playing.", "have to", "has to", "having to", "With you, use have to for an obligation."],
-  ["The box is ___ heavy for me to lift.", "too", "very", "quite", "Too + adjective + to shows that something is more than someone can manage."],
-]);
+function subjectLabel(subject: string) {
+  return subject === "math" ? "Математика" : subject === "russian" ? "Русский язык" : "Английский язык";
+}
 
 function Icon({ name }: { name: IconName }) {
   const paths: Record<IconName, React.ReactNode> = {
@@ -317,8 +153,8 @@ function Icon({ name }: { name: IconName }) {
   return <svg viewBox="0 0 24 24" aria-hidden="true" className="tab-icon" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">{paths[name]}</svg>;
 }
 
-function EmptyState({ description, onSuggest, illustrate = true }: { description: string; onSuggest: () => void; illustrate?: boolean }) {
-  return <div className="empty-state"><p>Пока ничего нет</p><small>{description}</small><button onClick={onSuggest}>Предложить идею</button>{illustrate && <Image className="empty-illustration" src={publicAsset("/empty-state.svg")} width={224} height={168} alt="" unoptimized/>}</div>;
+function EmptyState({ description, illustrate = true }: { description: string; illustrate?: boolean }) {
+  return <div className="empty-state"><p>Пока ничего нет</p><small>{description}</small>{illustrate && <Image className="empty-illustration" src={publicAsset("/empty-state.svg")} width={224} height={168} alt="" unoptimized/>}</div>;
 }
 
 export default function Home() {
@@ -341,10 +177,15 @@ export default function Home() {
   const [ideaCategory, setIdeaCategory] = useState("15 минутка");
   const [ideas, setIdeas] = useState<Idea[]>([]);
   const [voted, setVoted] = useState<string[]>([]);
+  const [decks, setDecks] = useState<CardDeck[]>(deckCatalog.map((deck) => ({ ...deck, cards: [] })));
+  const [cardBankLoaded, setCardBankLoaded] = useState(false);
+  const [cardBankError, setCardBankError] = useState("");
+  const [cardAnswerError, setCardAnswerError] = useState("");
+  const [answerSubmitting, setAnswerSubmitting] = useState(false);
   const [activeDeck, setActiveDeck] = useState<number | null>(null);
   const [pendingDeckIndex, setPendingDeckIndex] = useState<number | null>(null);
   const [pendingDeckNavigatesToCards, setPendingDeckNavigatesToCards] = useState(false);
-  const [sessionLength, setSessionLength] = useState<10 | 15 | 50>(15);
+  const [sessionLength, setSessionLength] = useState<10 | 15 | 50 | 260>(15);
   const [shuffledCards, setShuffledCards] = useState<Flashcard[]>([]);
   const [questionIndex, setQuestionIndex] = useState(0);
   const [selectedAnswers, setSelectedAnswers] = useState<Record<number, SubmittedAnswer>>({});
@@ -450,27 +291,6 @@ export default function Home() {
   }, [authReady, isAuthenticated, cloudReady, showLeaderboard]);
 
   useEffect(() => {
-    const client = getSupabaseClient();
-    if (!authReady || !isAuthenticated || !cloudReady || !client) return;
-    const saveScore = async () => {
-      const { error } = await client.rpc("save_class_card_score", {
-        target_points: cardPoints,
-        target_nickname: nickname.trim() || "Без ника",
-      });
-      if (error) {
-        setLeaderboardError("Не удалось сохранить результат в общем рейтинге.");
-        return;
-      }
-      setLeaderboardError("");
-      if (showLeaderboard) {
-        const { data, error: refreshError } = await client.rpc("get_class_card_leaderboard");
-        if (!refreshError && Array.isArray(data)) setLeaderboard(data as LeaderboardEntry[]);
-      }
-    };
-    const timer = window.setTimeout(() => { void saveScore(); }, 500);
-    return () => window.clearTimeout(timer);
-  }, [authReady, isAuthenticated, cloudReady, cardPoints, nickname, showLeaderboard]);
-  useEffect(() => {
     if (!authReady) return;
     document.documentElement.dataset.theme = theme;
     localStorage.setItem("class6b-theme", theme);
@@ -507,6 +327,7 @@ export default function Home() {
       setIsAuthenticated(false);
       setIsCloudAdmin(false);
       setCloudReady(false);
+      setCardBankLoaded(false);
       setCloudError("");
       setAuthMode("register");
       setAuthLogin("");
@@ -534,6 +355,7 @@ export default function Home() {
     const connectCloud = async () => {
       setCloudError("");
       setCloudReady(false);
+      setCardBankLoaded(false);
       const { data: sessionData, error: sessionError } = await client.auth.getSession();
       if (sessionError) { showCloudError(); return; }
 
@@ -631,6 +453,33 @@ export default function Home() {
       setVoted((voteRows ?? []).map((vote) => vote.idea_id as string));
       setIsCloudAdmin(Boolean(adminResult));
       setCloudReady(true);
+      setCardBankError("");
+      void Promise.all(deckCatalog.map((deck) => client.rpc("get_class_card_questions", { target_subject: deck.subject })))
+        .then((results) => {
+          if (cancelled) return;
+          const failed = results.some((result) => result.error);
+          if (failed) {
+            setCardBankError("Карточки не загрузились. Запусти миграцию card_bank_and_server_scoring в Supabase.");
+            return;
+          }
+          setDecks(deckCatalog.map((deck, index) => ({
+            ...deck,
+            cards: (Array.isArray(results[index].data) ? results[index].data : []).map((row) => {
+              const card = row as CardQuestionRow;
+              return { id: card.question_id, prompt: card.prompt, options: card.options, explanation: card.explanation, topic: card.topic };
+            }),
+          })));
+          setCardBankLoaded(true);
+          setCardBankError("");
+        })
+        .catch(() => { if (!cancelled) setCardBankError("Не удалось загрузить карточки. Проверь соединение и SQL-настройку."); });
+      void client.rpc("get_class_card_points").then(({ data, error }) => {
+        if (cancelled || error) return;
+        const points = Number(data);
+        if (!Number.isFinite(points)) return;
+        cardPointsRef.current = Math.trunc(points);
+        setCardPoints(cardPointsRef.current);
+      });
       const connectedUserId = user.id;
       channel = client.channel("class-ideas-live")
         .on("postgres_changes", { event: "*", schema: "public", table: "class_ideas" }, () => { void refreshIdeas(); })
@@ -698,7 +547,7 @@ export default function Home() {
     setIdeaDetails("");
     setIdeaCategory("15 минутка");
     setShowForm(false);
-    setSection(idea.category === "15 минутка" ? "activities" : "ideas");
+    setSection(idea.category === "15 минутка" ? "activities" : canModerate ? "ideas" : "profile");
   }
 
   async function toggleVote(ideaId: string) {
@@ -1033,7 +882,11 @@ export default function Home() {
     setSection(nextSection);
   }
 
-  function startDeck(index: number, navigateToCards = false, length: 10 | 15 | 50 = sessionLength) {
+  function startDeck(index: number, navigateToCards = false, length: 10 | 15 | 50 | 260 = sessionLength) {
+    if (!decks[index]?.cards.length) {
+      setCardBankError("Карточки ещё не загрузились. Проверь подключение Supabase и SQL-настройку.");
+      return;
+    }
     scoredQuestionIndexes.current = new Set();
     setActiveDeck(index);
     setShuffledCards(shuffleCards(decks[index].cards).slice(0, length));
@@ -1044,31 +897,95 @@ export default function Home() {
     setSessionIncorrect(0);
     setSessionPointsDelta(0);
     setSessionWrongQuestions([]);
+    setCardAnswerError("");
     if (navigateToCards) setSection("cards");
   }
 
+  async function submitCardAnswer(question: Flashcard, optionIndex: number, absoluteIndex: number) {
+    if (scoredQuestionIndexes.current.has(absoluteIndex)) return;
+    const client = getSupabaseClient();
+    if (!client || !cloudReady) {
+      setCardAnswerError("Нет соединения с хранилищем. Подключись к интернету и попробуй ещё раз.");
+      return;
+    }
+    scoredQuestionIndexes.current.add(absoluteIndex);
+    setAnswerSubmitting(true);
+    setCardAnswerError("");
+    try {
+      const { data, error } = await client.rpc("submit_class_card_answer", {
+        target_question_id: question.id,
+        target_choice_index: optionIndex,
+        target_nickname: nickname.trim() || "Ученик",
+      });
+      if (error) throw error;
+      const row = (Array.isArray(data) ? data[0] : data) as {
+        correct_option_index: number;
+        selected_option_index: number;
+        points_delta: number;
+        total_points: number;
+        already_answered: boolean;
+      } | null;
+      if (!row) throw new Error("Empty answer result");
+
+      const delta = Number(row.points_delta);
+      const totalAfter = Number(row.total_points);
+      const correctOptionIndex = Number(row.correct_option_index);
+      const selectedOptionIndex = Number(row.selected_option_index);
+      if (![delta, totalAfter, correctOptionIndex, selectedOptionIndex].every(Number.isFinite)) throw new Error("Invalid answer result");
+      const isCorrect = selectedOptionIndex === correctOptionIndex;
+      setSessionPointsDelta((current) => current + delta);
+      if (isCorrect) setSessionCorrect((current) => current + 1);
+      else {
+        setSessionIncorrect((current) => current + 1);
+        setSessionWrongQuestions((current) => [...current, question]);
+      }
+      cardPointsRef.current = Math.trunc(totalAfter);
+      setCardPoints(cardPointsRef.current);
+      setDecks((current) => current.map((deck) => ({
+        ...deck,
+        cards: deck.cards.filter((card) => card.id !== question.id),
+      })));
+      setSelectedAnswers((current) => ({
+        ...current,
+        [absoluteIndex]: {
+          optionIndex: selectedOptionIndex,
+          correctOptionIndex,
+          delta,
+          totalAfter: cardPointsRef.current,
+          alreadyAnswered: Boolean(row.already_answered),
+        },
+      }));
+      setCardAnswerError("");
+    } catch {
+      scoredQuestionIndexes.current.delete(absoluteIndex);
+      setCardAnswerError("Не получилось проверить ответ. Если миграция ещё не запускалась, сначала выполни SQL-настройку карточек в Supabase.");
+    } finally {
+      setAnswerSubmitting(false);
+    }
+  }
+
   function openDeckOptions(index: number, navigateToCards = false) {
+    if (cardBankLoaded && !decks[index]?.cards.length) {
+      setCardBankError("В этом наборе больше нет новых вопросов.");
+      if (navigateToCards) setSection("cards");
+      return;
+    }
     setPendingDeckIndex(index);
     setPendingDeckNavigatesToCards(navigateToCards);
   }
 
   function beginSelectedDeck() {
     if (pendingDeckIndex === null) return;
+    if (!decks[pendingDeckIndex]?.cards.length) {
+      setCardBankError(cardBankLoaded
+        ? "В этом наборе больше нет новых вопросов."
+        : "Карточки ещё не загрузились. Проверь подключение Supabase и запусти SQL-настройку.");
+      if (pendingDeckNavigatesToCards) setSection("cards");
+      setPendingDeckIndex(null);
+      return;
+    }
     startDeck(pendingDeckIndex, pendingDeckNavigatesToCards, sessionLength);
     setPendingDeckIndex(null);
-  }
-
-  function retryWrongQuestions() {
-    if (!sessionWrongQuestions.length) return;
-    scoredQuestionIndexes.current = new Set();
-    setShuffledCards(shuffleCards(sessionWrongQuestions));
-    setQuestionIndex(0);
-    setSelectedAnswers({});
-    setQuizFinished(false);
-    setSessionCorrect(0);
-    setSessionIncorrect(0);
-    setSessionPointsDelta(0);
-    setSessionWrongQuestions([]);
   }
 
   function returnToDecks() {
@@ -1132,22 +1049,22 @@ export default function Home() {
         {section === "home" && <>
           <section className="content-section">
             <div className="section-title"><div><b>Повторение</b><small>Выбери набор вопросов</small></div><button onClick={() => setSection("cards")}>Все наборы</button></div>
-            <div className="home-decks">{decks.map((deck, index) => <button className="glass-row" key={deck.title} onClick={() => openDeckOptions(index, true)}><span className="row-copy"><b>{deck.title}</b><small>{deck.subject} · {questionCountLabel(deck.cards.length)}</small></span><span className="row-action">Начать</span></button>)}</div>
+            <div className="home-decks">{decks.map((deck, index) => <button className="glass-row" key={deck.title} disabled={cardBankLoaded && !deck.cards.length} onClick={() => openDeckOptions(index, true)}><span className="row-copy"><b>{deck.title}</b><small>{subjectLabel(deck.subject)} · {deckCountLabel(deck.cards.length, deck.count, cardBankLoaded)}</small></span><span className="row-action">{cardBankLoaded && !deck.cards.length ? "Завершено" : "Начать"}</span></button>)}</div>
           </section>
           <section className="content-section">
-            <div className="section-title"><div><b>Предложения</b><small>{ideas.length ? `${ideas.length} предложений` : "Пока пусто"}</small></div>{canModerate && <button onClick={() => setSection("ideas")}>Все предложения</button>}</div>
-            {ideas.length ? <div className="glass-row"><span className="row-copy"><b>{ideas[0].title}</b><small>{ideas[0].category} · {ideas[0].status}</small></span></div> : <EmptyState description="Добавь первое предложение." onSuggest={() => setShowForm(true)} illustrate={false}/>}
+            <div className="section-title"><div><b>Предложения</b><small>{ideas.length ? `${ideas.length} предложений` : "Пока пусто"}</small></div><button type="button" className="suggest-plus" aria-label="Предложить идею" title="Предложить идею" onClick={() => { setIdeaCategory("15 минутка"); setShowForm(true); }}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></div>
+            {ideas.length ? <div className="glass-row"><span className="row-copy"><b>{ideas[0].title}</b><small>{ideas[0].category} · {ideas[0].status}</small></span></div> : <EmptyState description="Добавь первое предложение." illustrate={false}/>}
           </section>
         </>}
 
         {section === "cards" && <section className="content-section">
+          {cardBankError && !activeDeck && <p className="error-message" role="alert">{cardBankError}</p>}
           {quizFinished ? (
             <div className="quiz-panel quiz-finish-panel">
-              <div className="quiz-finish-heading"><span>Тренировка завершена</span><h2>{decks[activeDeck!].subject}</h2></div>
+              <div className="quiz-finish-heading"><span>Тренировка завершена</span><h2>{subjectLabel(decks[activeDeck!].subject)}</h2></div>
               <div className="quiz-finish-score"><small>Изменение счёта</small><b className={sessionPointsDelta < 0 ? "negative" : "positive"}>{sessionPointsDelta > 0 ? "+" : sessionPointsDelta < 0 ? "−" : ""}{formatPoints(Math.abs(sessionPointsDelta))}</b></div>
               <div className="quiz-finish-stats"><div><b>{sessionCorrect}</b><small>верных</small></div><div><b>{sessionIncorrect}</b><small>ошибок</small></div><div><b>{shuffledCards.length ? Math.round((sessionCorrect / shuffledCards.length) * 100) : 0}%</b><small>точность</small></div></div>
-              {sessionWrongQuestions.length ? <p className="quiz-finish-note">Ошибки собраны отдельно — их можно пройти ещё раз.</p> : <p className="quiz-finish-note">Без ошибок. Отличная работа.</p>}
-              {sessionWrongQuestions.length > 0 && <button className="next-question-button" onClick={retryWrongQuestions}>Повторить ошибки <span aria-hidden="true">→</span></button>}
+              {sessionWrongQuestions.length ? <p className="quiz-finish-note">Ошибки учтены в результате. Каждый вопрос показывается только один раз.</p> : <p className="quiz-finish-note">Без ошибок. Отличная работа.</p>}
               <button className="back-link" onClick={returnToDecks}>К наборам</button>
             </div>
           ) : !currentQuestion ? (
@@ -1158,9 +1075,9 @@ export default function Home() {
                 <small className="rank-rule">Верный ответ: +1 · ошибка: −2</small>
               </div>
               <div className="home-decks">
-                {decks.map((deck, index) => <button className="glass-row" key={deck.title} onClick={() => openDeckOptions(index)}>
-                  <span className="row-copy"><b>{deck.title}</b><small>{deck.subject} · {questionCountLabel(deck.cards.length)}</small></span>
-                  <span className="row-action">Начать</span>
+                {decks.map((deck, index) => <button className="glass-row" key={deck.title} disabled={cardBankLoaded && !deck.cards.length} onClick={() => openDeckOptions(index)}>
+                  <span className="row-copy"><b>{deck.title}</b><small>{subjectLabel(deck.subject)} · {deckCountLabel(deck.cards.length, deck.count, cardBankLoaded)}</small></span>
+                  <span className="row-action">{cardBankLoaded && !deck.cards.length ? "Завершено" : "Начать"}</span>
                 </button>)}
               </div>
             </>
@@ -1168,7 +1085,7 @@ export default function Home() {
             <div className="quiz-panel">
               <div className="quiz-status">
                 <span>Вопрос {questionIndex + 1} из {shuffledCards.length}</span>
-                <span>{decks[activeDeck!].subject}</span>
+                <span>{subjectLabel(decks[activeDeck!].subject)}</span>
                 <b className="quiz-score">Счёт: {cardPoints}</b>
               </div>
               <div className="quiz-progress-block">
@@ -1176,6 +1093,7 @@ export default function Home() {
                 <div className="quiz-progress-track"><span style={{ width: `${shuffledCards.length ? (completedQuestions / shuffledCards.length) * 100 : 0}%` }}/></div>
                 <small>За верный ответ +1 балл, за ошибку −2.</small>
               </div>
+              {cardAnswerError && <p className="error-message" role="alert">{cardAnswerError}</p>}
               <div className="quiz-question-list">
                   {currentQuestion && (() => {
                   const question = currentQuestion;
@@ -1188,31 +1106,17 @@ export default function Home() {
                     <div className="answer-list">
                       {question.options.map((option, optionIndex) => <button
                         key={String(absoluteIndex) + "-" + String(optionIndex)}
-                        disabled={selectedAnswer !== undefined}
-                        className={selectedAnswer === undefined ? "answer-option" : optionIndex === question.answer ? "answer-option correct" : selectedOption === optionIndex ? "answer-option incorrect" : "answer-option"}
-                        onClick={() => {
-                          if (scoredQuestionIndexes.current.has(absoluteIndex)) return;
-                          scoredQuestionIndexes.current.add(absoluteIndex);
-                          const delta = optionIndex === question.answer ? 1 : -2;
-                          const totalAfter = cardPointsRef.current + delta;
-                          cardPointsRef.current = totalAfter;
-                          setSessionPointsDelta((current) => current + delta);
-                          if (delta > 0) setSessionCorrect((current) => current + 1);
-                          else {
-                            setSessionIncorrect((current) => current + 1);
-                            setSessionWrongQuestions((current) => [...current, question]);
-                          }
-                          setSelectedAnswers((current) => ({ ...current, [absoluteIndex]: { optionIndex, delta, totalAfter } }));
-                          setCardPoints(totalAfter);
-                        }}
+                        disabled={selectedAnswer !== undefined || answerSubmitting}
+                        className={selectedAnswer === undefined ? "answer-option" : optionIndex === selectedAnswer.correctOptionIndex ? "answer-option correct" : selectedOption === optionIndex ? "answer-option incorrect" : "answer-option"}
+                        onClick={() => { void submitCardAnswer(question, optionIndex, absoluteIndex); }}
                       >
                         <span className="answer-letter">{String.fromCharCode(65 + optionIndex)}</span>
                         <span>{option}</span>
-                        {selectedAnswer !== undefined && optionIndex === question.answer && <small>Верный ответ</small>}
+                        {selectedAnswer !== undefined && optionIndex === selectedAnswer.correctOptionIndex && <small>Верный ответ</small>}
                       </button>)}
                     </div>
-                    {selectedAnswer !== undefined && <div className={selectedOption === question.answer ? "answer-feedback correct-feedback" : "answer-feedback wrong-feedback"}>
-                      <b>{selectedAnswer.delta > 0 ? "Верно · +1 балл" : "Ошибка · −2 балла"}</b>
+                    {selectedAnswer !== undefined && <div className={selectedOption === selectedAnswer.correctOptionIndex ? "answer-feedback correct-feedback" : "answer-feedback wrong-feedback"}>
+                      <b>{selectedAnswer.alreadyAnswered ? "Этот вопрос уже решали · повтор без очков" : selectedAnswer.delta > 0 ? "Верно · +1 балл" : "Ошибка · −2 балла"}</b>
                       <p>{question.explanation}</p>
                       <small className="score-after-answer">После ответа: {formatPoints(selectedAnswer.totalAfter)}</small>
                     </div>}
@@ -1237,9 +1141,9 @@ export default function Home() {
           )}
         </section>}
 
-        {section === "activities" && <section className="content-section"><div className="section-title"><div><b>Идеи на 15 минут</b><small>{fifteenMinuteIdeas.length ? "Выбирайте и поддерживайте идеи" : "Предложи короткую игру или занятие"}</small></div></div>{fifteenMinuteIdeas.length ? <div className="idea-list">{fifteenMinuteIdeas.map(renderIdeaCard)}</div> : <EmptyState description="Добавь короткую игру или занятие." onSuggest={() => { setIdeaCategory("15 минутка"); setShowForm(true); }}/>}</section>}
+        {section === "activities" && <section className="content-section"><div className="section-title"><div><b>Идеи на 15 минут</b><small>{fifteenMinuteIdeas.length ? "Выбирайте и поддерживайте идеи" : "Предложи короткую игру или занятие"}</small></div><button type="button" className="suggest-plus" aria-label="Предложить идею" title="Предложить идею" onClick={() => { setIdeaCategory("15 минутка"); setShowForm(true); }}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></div>{fifteenMinuteIdeas.length ? <div className="idea-list">{fifteenMinuteIdeas.map(renderIdeaCard)}</div> : <EmptyState description="Добавь короткую игру или занятие."/>}</section>}
 
-        {section === "ideas" && canModerate && <section className="content-section"><div className="section-title"><div><b>Предложения</b><small>Голосуйте за то, что добавить</small></div></div>{ideas.length ? <div className="idea-list">{ideas.map(renderIdeaCard)}</div> : <EmptyState description="Предложи игру или тему для карточек." onSuggest={() => setShowForm(true)}/>}</section>}
+        {section === "ideas" && canModerate && <section className="content-section"><div className="section-title"><div><b>Предложения</b><small>Голосуйте за то, что добавить</small></div><button type="button" className="suggest-plus" aria-label="Предложить идею" title="Предложить идею" onClick={() => { setIdeaCategory("15 минутка"); setShowForm(true); }}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></div>{ideas.length ? <div className="idea-list">{ideas.map(renderIdeaCard)}</div> : <EmptyState description="Предложи игру или тему для карточек."/>}</section>}
 
         {section === "profile" && <section className="content-section profile-section">
           <div className="profile-summary">
@@ -1250,8 +1154,8 @@ export default function Home() {
           <div className="card-rank-card profile-rank-card">
             <div className="card-rank-heading"><div><small>Звание за карточки</small><b>{cardRank.name}</b></div><span>Счёт: {cardPoints}</span></div>
           </div>
-          <div className="section-title"><div><b>Мои предложения</b><small>Все идеи, которые ты отправил</small></div></div>
-          {myIdeas.length ? <div className="idea-list">{myIdeas.map((idea) => <article className="idea-row profile-idea-row" key={idea.id}><div className="row-copy"><small>{idea.category}</small><b>{idea.title}</b>{idea.details && <small>{idea.details}</small>}<small className="idea-status">{idea.status}</small></div><span className="profile-votes">{idea.votes}<small>голосов</small></span></article>)}</div> : <EmptyState description="Когда отправишь идею, она появится здесь вместе с поддержкой других." onSuggest={() => { setIdeaCategory("15 минутка"); setShowForm(true); }} illustrate={false}/>}
+          <div className="section-title"><div><b>Мои предложения</b><small>Все идеи, которые ты отправил</small></div><button type="button" className="suggest-plus" aria-label="Предложить идею" title="Предложить идею" onClick={() => { setIdeaCategory("15 минутка"); setShowForm(true); }}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></div>
+          {myIdeas.length ? <div className="idea-list">{myIdeas.map((idea) => <article className="idea-row profile-idea-row" key={idea.id}><div className="row-copy"><small>{idea.category}</small><b>{idea.title}</b>{idea.details && <small>{idea.details}</small>}<small className="idea-status">{idea.status}</small></div><span className="profile-votes">{idea.votes}<small>голосов</small></span></article>)}</div> : <EmptyState description="Когда отправишь идею, она появится здесь вместе с поддержкой других." illustrate={false}/>}
         </section>}
       </div>
 
@@ -1271,7 +1175,7 @@ export default function Home() {
 
       {showForm && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowForm(false); }}><form className="modal" onSubmit={saveIdea}><button type="button" className="modal-close" onClick={() => setShowForm(false)}>Закрыть</button><h2>Предложение</h2><label>Тип<select value={ideaCategory} onChange={(event) => setIdeaCategory(event.target.value)}><option>15 минутка</option><option>Набор карточек</option></select></label><label>Название<input required maxLength={70} value={ideaTitle} onChange={(event) => setIdeaTitle(event.target.value)} placeholder="Например, викторина по математике"/></label><label>Описание<textarea maxLength={500} value={ideaDetails} onChange={(event) => setIdeaDetails(event.target.value)} placeholder="Коротко опиши идею"/></label><p className="modal-note">Предложение появится после проверки администратором.</p><button className="primary-button" type="submit">Отправить</button></form></div>}
 
-      {pendingDeckIndex !== null && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setPendingDeckIndex(null); }}><section className="modal session-modal" aria-labelledby="session-title" aria-modal="true" role="dialog"><button type="button" className="modal-close" onClick={() => setPendingDeckIndex(null)}>Закрыть</button><h2 id="session-title">Сколько вопросов?</h2><p className="modal-note">В наборе 50 заданий. Для тренировки выбери случайную часть или пройди весь набор.</p><div className="session-length-options" role="group" aria-label="Количество вопросов">{([10, 15, 50] as const).map((length) => <button type="button" key={length} aria-pressed={sessionLength === length} className={sessionLength === length ? "session-length-option selected" : "session-length-option"} onClick={() => setSessionLength(length)}><b>{length}</b><small>{length === 10 ? "Быстро" : length === 15 ? "Обычно" : "Все задания"}</small></button>)}</div><button type="button" className="primary-button" onClick={beginSelectedDeck}>Начать · {questionCountLabel(sessionLength)}</button></section></div>}
+      {pendingDeckIndex !== null && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setPendingDeckIndex(null); }}><section className="modal session-modal" aria-labelledby="session-title" aria-modal="true" role="dialog"><button type="button" className="modal-close" onClick={() => setPendingDeckIndex(null)}>Закрыть</button><h2 id="session-title">Сколько вопросов?</h2><p className="modal-note">В наборе {cardBankLoaded ? decks[pendingDeckIndex]?.cards.length ?? 0 : deckCatalog[pendingDeckIndex]?.count ?? 260} заданий. Выбери короткую тренировку или пройди весь набор.</p><div className="session-length-options" role="group" aria-label="Количество вопросов">{([10, 15, 50, 260] as const).map((length) => <button type="button" key={length} aria-pressed={sessionLength === length} className={sessionLength === length ? "session-length-option selected" : "session-length-option"} onClick={() => setSessionLength(length)}><b>{length}</b><small>{length === 10 ? "Быстро" : length === 15 ? "Обычно" : length === 50 ? "Побольше" : "Вся книга"}</small></button>)}</div><button type="button" className="primary-button" onClick={beginSelectedDeck}>Начать · {questionCountLabel(sessionLength)}</button></section></div>}
 
       {showSettings && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowSettings(false); }}><section className="modal settings-modal" aria-labelledby="settings-title"><button type="button" className="modal-close" onClick={() => setShowSettings(false)}>Закрыть</button><div className="settings-heading"><span className="settings-mark"><Icon name="settings"/></span><div><h2 id="settings-title">Настройки</h2><p>Настрой приложение под себя</p></div></div><div className="setting-card"><div className="setting-copy"><b>Оформление</b><small>Выбери удобную тему</small></div><div className="theme-switch" role="group" aria-label="Тема оформления"><button type="button" aria-pressed={theme === "light"} className={theme === "light" ? "selected" : ""} onClick={() => setTheme("light")}>Светлая</button><button type="button" aria-pressed={theme === "dark"} className={theme === "dark" ? "selected" : ""} onClick={() => setTheme("dark")}>Тёмная</button></div></div>{canModerate && <button className="settings-admin" type="button" onClick={openAdminPanel}><span className="admin-indicator"/><span className="settings-admin-copy"><b>Админка</b><small>Управление постами и аккаунтами</small></span><span className="settings-admin-open">Открыть →</span></button>}<button className="logout-button" type="button" onClick={logout}>Выйти из аккаунта</button></section></div>}
 
