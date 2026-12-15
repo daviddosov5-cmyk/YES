@@ -174,7 +174,6 @@ export default function Home() {
   const [adminActionLoading, setAdminActionLoading] = useState(false);
   const [ideaTitle, setIdeaTitle] = useState("");
   const [ideaDetails, setIdeaDetails] = useState("");
-  const [ideaCategory, setIdeaCategory] = useState("15 минутка");
   const [ideas, setIdeas] = useState<Idea[]>([]);
   const [voted, setVoted] = useState<string[]>([]);
   const [decks, setDecks] = useState<CardDeck[]>(deckCatalog.map((deck) => ({ ...deck, cards: [] })));
@@ -523,7 +522,7 @@ export default function Home() {
   async function saveIdea(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!ideaTitle.trim()) return;
-    const idea: Idea = { id: randomUuid(), title: ideaTitle.trim(), details: ideaDetails.trim(), category: ideaCategory, votes: 0, status: "На проверке", author: (nickname || "Пользователь").slice(0, 20) };
+    const idea: Idea = { id: randomUuid(), title: ideaTitle.trim(), details: ideaDetails.trim(), category: "15 минутка", votes: 0, status: "На проверке", author: (nickname || "Пользователь").slice(0, 20) };
     const client = getSupabaseClient();
     if (client) {
       if (!cloudReady) { setCloudError("Общее хранилище ещё подключается. Попробуй отправить идею через секунду."); return; }
@@ -545,9 +544,8 @@ export default function Home() {
     setCloudError("");
     setIdeaTitle("");
     setIdeaDetails("");
-    setIdeaCategory("15 минутка");
     setShowForm(false);
-    setSection(idea.category === "15 минутка" ? "activities" : canModerate ? "ideas" : "profile");
+    setSection("activities");
   }
 
   async function toggleVote(ideaId: string) {
@@ -859,9 +857,10 @@ export default function Home() {
   const currentQuestion = activeDeck === null ? null : shuffledCards[questionIndex] ?? null;
   const answeredCurrentQuestion = selectedAnswers[questionIndex] !== undefined;
   const completedQuestions = questionIndex + (answeredCurrentQuestion ? 1 : 0);
-  const fifteenMinuteIdeas = ideas.filter(isFifteenMinuteIdea);
+  const visibleIdeas = ideas.filter(isFifteenMinuteIdea);
+  const fifteenMinuteIdeas = visibleIdeas;
   const normalizedNickname = nickname.trim().toLocaleLowerCase("ru-RU");
-  const myIdeas = ideas.filter((idea) => {
+  const myIdeas = visibleIdeas.filter((idea) => {
     const sameAuthor = idea.author.trim().toLocaleLowerCase("ru-RU") === normalizedNickname;
     const sameDevice = !idea.authorId || !currentUserId || idea.authorId === currentUserId;
     return Boolean(normalizedNickname && sameAuthor && sameDevice);
@@ -1052,8 +1051,8 @@ export default function Home() {
             <div className="home-decks">{decks.map((deck, index) => <button className="glass-row" key={deck.subject} disabled={cardBankLoaded && !deck.cards.length} onClick={() => openDeckOptions(index, true)}><span className="row-copy"><b>{deck.title}</b><small>{questionCountLabel(cardBankLoaded ? deck.cards.length : deck.count)}</small></span><span className="row-action">{cardBankLoaded && !deck.cards.length ? "Завершено" : "Начать"}</span></button>)}</div>
           </section>
           <section className="content-section">
-            <div className="section-title"><div><b>Предложения</b><small>{ideas.length ? `${ideas.length} предложений` : "Пока пусто"}</small></div><button type="button" className="suggest-plus" aria-label="Предложить идею" title="Предложить идею" onClick={() => { setIdeaCategory("15 минутка"); setShowForm(true); }}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></div>
-            {ideas.length ? <div className="glass-row"><span className="row-copy"><b>{ideas[0].title}</b><small>{ideas[0].category} · {ideas[0].status}</small></span></div> : <EmptyState description="Добавь первое предложение." illustrate={false}/>}
+            <div className="section-title"><div><b>Предложения</b><small>{visibleIdeas.length ? `${visibleIdeas.length} предложений` : "Пока пусто"}</small></div><button type="button" className="suggest-plus" aria-label="Предложить идею" title="Предложить идею" onClick={() => setShowForm(true)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></div>
+            {visibleIdeas.length ? <div className="glass-row"><span className="row-copy"><b>{visibleIdeas[0].title}</b><small>{visibleIdeas[0].category} · {visibleIdeas[0].status}</small></span></div> : <EmptyState description="Добавь первое предложение." illustrate={false}/>}
           </section>
         </>}
 
@@ -1141,9 +1140,9 @@ export default function Home() {
           )}
         </section>}
 
-        {section === "activities" && <section className="content-section"><div className="section-title"><div><b>Идеи на 15 минут</b><small>{fifteenMinuteIdeas.length ? "Выбирайте и поддерживайте идеи" : "Предложи короткую игру или занятие"}</small></div><button type="button" className="suggest-plus" aria-label="Предложить идею" title="Предложить идею" onClick={() => { setIdeaCategory("15 минутка"); setShowForm(true); }}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></div>{fifteenMinuteIdeas.length ? <div className="idea-list">{fifteenMinuteIdeas.map(renderIdeaCard)}</div> : <EmptyState description="Добавь короткую игру или занятие."/>}</section>}
+        {section === "activities" && <section className="content-section"><div className="section-title"><div><b>Идеи на 15 минут</b><small>{fifteenMinuteIdeas.length ? "Выбирайте и поддерживайте идеи" : "Предложи короткую игру или занятие"}</small></div><button type="button" className="suggest-plus" aria-label="Предложить идею" title="Предложить идею" onClick={() => setShowForm(true)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></div>{fifteenMinuteIdeas.length ? <div className="idea-list">{fifteenMinuteIdeas.map(renderIdeaCard)}</div> : <EmptyState description="Добавь короткую игру или занятие."/>}</section>}
 
-        {section === "ideas" && canModerate && <section className="content-section"><div className="section-title"><div><b>Предложения</b><small>Голосуйте за то, что добавить</small></div><button type="button" className="suggest-plus" aria-label="Предложить идею" title="Предложить идею" onClick={() => { setIdeaCategory("15 минутка"); setShowForm(true); }}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></div>{ideas.length ? <div className="idea-list">{ideas.map(renderIdeaCard)}</div> : <EmptyState description="Предложи игру или тему для карточек."/>}</section>}
+        {section === "ideas" && canModerate && <section className="content-section"><div className="section-title"><div><b>Предложения</b><small>Голосуйте за то, что добавить</small></div><button type="button" className="suggest-plus" aria-label="Предложить идею" title="Предложить идею" onClick={() => setShowForm(true)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></div>{visibleIdeas.length ? <div className="idea-list">{visibleIdeas.map(renderIdeaCard)}</div> : <EmptyState description="Предложи игру для 15 минутки."/>}</section>}
 
         {section === "profile" && <section className="content-section profile-section">
           <div className="profile-summary">
@@ -1154,7 +1153,7 @@ export default function Home() {
           <div className="card-rank-card profile-rank-card">
             <div className="card-rank-heading"><div><small>Звание за карточки</small><b>{cardRank.name}</b></div><span>Счёт: {cardPoints}</span></div>
           </div>
-          <div className="section-title"><div><b>Мои предложения</b><small>Все идеи, которые ты отправил</small></div><button type="button" className="suggest-plus" aria-label="Предложить идею" title="Предложить идею" onClick={() => { setIdeaCategory("15 минутка"); setShowForm(true); }}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></div>
+          <div className="section-title"><div><b>Мои предложения</b><small>Все идеи, которые ты отправил</small></div><button type="button" className="suggest-plus" aria-label="Предложить идею" title="Предложить идею" onClick={() => setShowForm(true)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></div>
           {myIdeas.length ? <div className="idea-list">{myIdeas.map((idea) => <article className="idea-row profile-idea-row" key={idea.id}><div className="row-copy"><small>{idea.category}</small><b>{idea.title}</b>{idea.details && <small>{idea.details}</small>}<small className="idea-status">{idea.status}</small></div><span className="profile-votes">{idea.votes}<small>голосов</small></span></article>)}</div> : <EmptyState description="Когда отправишь идею, она появится здесь вместе с поддержкой других." illustrate={false}/>}
         </section>}
       </div>
@@ -1173,7 +1172,7 @@ export default function Home() {
         {leaderboard.length > 0 && <ol className="leaderboard-list">{leaderboard.map((entry) => <li className={entry.is_current_user ? "leaderboard-row current" : "leaderboard-row"} key={`${entry.rank_position}-${entry.display_name}`}><span className="leaderboard-position">{entry.rank_position}</span><b>{entry.display_name}</b><span className="leaderboard-points">{formatPoints(entry.points)}</span></li>)}</ol>}
       </section></div>}
 
-      {showForm && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowForm(false); }}><form className="modal" onSubmit={saveIdea}><button type="button" className="modal-close" onClick={() => setShowForm(false)}>Закрыть</button><h2>Предложение</h2><label>Тип<select value={ideaCategory} onChange={(event) => setIdeaCategory(event.target.value)}><option>15 минутка</option><option>Набор карточек</option></select></label><label>Название<input required maxLength={70} value={ideaTitle} onChange={(event) => setIdeaTitle(event.target.value)} placeholder="Например, викторина по математике"/></label><label>Описание<textarea maxLength={500} value={ideaDetails} onChange={(event) => setIdeaDetails(event.target.value)} placeholder="Коротко опиши идею"/></label><p className="modal-note">Предложение появится после проверки администратором.</p><button className="primary-button" type="submit">Отправить</button></form></div>}
+      {showForm && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowForm(false); }}><form className="modal" onSubmit={saveIdea}><button type="button" className="modal-close" onClick={() => setShowForm(false)}>Закрыть</button><h2>Идея для 15 минутки</h2><label>Название<input required maxLength={70} value={ideaTitle} onChange={(event) => setIdeaTitle(event.target.value)} placeholder="Например, викторина по математике"/></label><label>Описание<textarea maxLength={500} value={ideaDetails} onChange={(event) => setIdeaDetails(event.target.value)} placeholder="Коротко опиши идею"/></label><p className="modal-note">Предложение появится после проверки администратором.</p><button className="primary-button" type="submit">Отправить</button></form></div>}
 
       {pendingDeckIndex !== null && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setPendingDeckIndex(null); }}><section className="modal session-modal" aria-labelledby="session-title" aria-modal="true" role="dialog"><button type="button" className="modal-close" onClick={() => setPendingDeckIndex(null)}>Закрыть</button><h2 id="session-title">Сколько вопросов?</h2><p className="modal-note">В наборе {cardBankLoaded ? decks[pendingDeckIndex]?.cards.length ?? 0 : deckCatalog[pendingDeckIndex]?.count ?? 260} заданий. Выбери короткую тренировку или пройди весь набор.</p><div className="session-length-options" role="group" aria-label="Количество вопросов">{([10, 15, 50, 260] as const).map((length) => <button type="button" key={length} aria-pressed={sessionLength === length} className={sessionLength === length ? "session-length-option selected" : "session-length-option"} onClick={() => setSessionLength(length)}><b>{length}</b><small>{length === 10 ? "Быстро" : length === 15 ? "Обычно" : length === 50 ? "Побольше" : "Вся книга"}</small></button>)}</div><button type="button" className="primary-button" onClick={beginSelectedDeck}>Начать · {questionCountLabel(sessionLength)}</button></section></div>}
 
@@ -1183,12 +1182,12 @@ export default function Home() {
         <button type="button" className="modal-close" onClick={() => setShowAdminPanel(false)}>Закрыть</button>
         <div className="admin-panel-heading"><div><span className="admin-eyebrow">МОДЕРАЦИЯ ПОРТАЛА</span><h2 id="admin-panel-title">Админка</h2></div><span className="admin-shield">A</span></div>
         <div className="admin-tabs" role="tablist" aria-label="Разделы админки">
-          <button type="button" role="tab" aria-selected={adminTab === "posts"} className={adminTab === "posts" ? "admin-tab active" : "admin-tab"} onClick={() => { setAdminTab("posts"); setAdminError(""); }}>Посты <span>{ideas.length}</span></button>
+          <button type="button" role="tab" aria-selected={adminTab === "posts"} className={adminTab === "posts" ? "admin-tab active" : "admin-tab"} onClick={() => { setAdminTab("posts"); setAdminError(""); }}>Посты <span>{visibleIdeas.length}</span></button>
           <button type="button" role="tab" aria-selected={adminTab === "accounts"} className={adminTab === "accounts" ? "admin-tab active" : "admin-tab"} onClick={() => { setAdminTab("accounts"); void loadClassMembers(); }}>Аккаунты <span>{members.length}</span></button>
         </div>
         {adminError && <p className="admin-error" role="alert">{adminError}</p>}
         {adminTab === "posts" ? <div className="admin-list">
-          {ideas.length ? ideas.map((idea) => <article className="admin-list-row" key={idea.id}>
+          {visibleIdeas.length ? visibleIdeas.map((idea) => <article className="admin-list-row" key={idea.id}>
             <div className="admin-row-copy"><small>{idea.category} · {idea.author} · {idea.status}</small><b>{idea.title}</b>{idea.details && <small>{idea.details}</small>}</div>
             <button className="danger-button" type="button" onClick={() => requestPostDeletion(idea)}>Удалить</button>
           </article>) : <p className="admin-empty">Постов пока нет.</p>}
