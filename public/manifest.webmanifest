@@ -1,7 +1,7 @@
 {
-  "name": "Учебный портал 6Б",
-  "short_name": "6Б",
-  "description": "Карточки для повторения, короткие занятия и идеи.",
+  "name": "Класс 6Б",
+  "short_name": "Класс 6Б",
+  "description": "Карточки для повторения, короткие занятия и идеи для 6Б.",
   "lang": "ru",
   "start_url": "./",
   "scope": "./",
@@ -14,13 +14,13 @@
       "src": "./icon-192.png",
       "sizes": "192x192",
       "type": "image/png",
-      "purpose": "any"
+      "purpose": "any maskable"
     },
     {
       "src": "./icon-512.png",
       "sizes": "512x512",
       "type": "image/png",
-      "purpose": "any"
+      "purpose": "any maskable"
     }
   ]
 }

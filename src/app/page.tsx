@@ -1987,6 +1987,10 @@ export default function Home() {
     <main className="mobile-app auth-page">
       <section className={authMode === "register" ? "auth-main auth-main-register" : "auth-main"}>
         <div className="auth-heading">
+          <div className="auth-brand">
+            <Image className="auth-brand-logo" src={publicAsset("/icon-192.png")} width={40} height={40} alt="" priority unoptimized />
+            <span className="auth-brand-name">Класс 6Б</span>
+          </div>
           <h1>{authMode === "register" ? "Регистрация" : authMode === "recover" ? "Новый пароль" : "Вход"}</h1>
         </div>
         <form className="auth-form" onSubmit={submitAuth}>

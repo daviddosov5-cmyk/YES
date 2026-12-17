@@ -4,20 +4,20 @@ import "./globals.css";
 const basePath = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
 
 export const metadata: Metadata = {
-  title: "Учебный портал",
-  description: "Карточки для повторения, короткие занятия и идеи.",
-  applicationName: "Учебный портал 6Б",
+  title: "Класс 6Б",
+  description: "Карточки для повторения, короткие занятия и идеи для 6Б.",
+  applicationName: "Класс 6Б",
   manifest: `${basePath}/manifest.webmanifest`,
   icons: {
     icon: [
       { url: `${basePath}/icon-192.png`, sizes: "192x192", type: "image/png" },
       { url: `${basePath}/icon-512.png`, sizes: "512x512", type: "image/png" },
     ],
-    apple: [{ url: `${basePath}/icon-192.png`, sizes: "192x192", type: "image/png" }],
+    apple: [{ url: `${basePath}/apple-touch-icon.png`, sizes: "180x180", type: "image/png" }],
   },
   appleWebApp: {
     capable: true,
-    title: "Учебный портал",
+    title: "Класс 6Б",
     statusBarStyle: "default",
   },
 };
