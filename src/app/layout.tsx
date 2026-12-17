@@ -30,7 +30,7 @@ export const viewport: Viewport = {
 };
 
 // Runs synchronously before the app markup paints, so the saved theme never flashes light first.
-const themeInitScript = `try{var t=localStorage.getItem("class6b-theme");var d=t==="dark";document.documentElement.dataset.theme=d?"dark":"light";var m=document.querySelector('meta[name="theme-color"]');if(m)m.setAttribute("content",d?"#17151e":"#f5f4fa")}catch(e){}`;
+const themeInitScript = `try{var t=localStorage.getItem("class6b-theme");var d=t==="dark"||(t==="system"&&window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches);document.documentElement.dataset.theme=d?"dark":"light";document.documentElement.dataset.press=localStorage.getItem("class6b-press-effects-v1")==="off"?"off":"on";var m=document.querySelector('meta[name="theme-color"]');if(m)m.setAttribute("content",d?"#17151e":"#f5f4fa")}catch(e){}`;
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (

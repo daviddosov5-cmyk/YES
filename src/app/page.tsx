@@ -25,6 +25,7 @@ type IconName = "home" | "cards" | "activities" | "profile" | "settings";
 type AuthMode = "login" | "register" | "recover";
 type LocalAccount = { login: string; passwordSalt: string; passwordHash: string; recoverySalt: string; recoveryHash: string };
 type DailyProgress = { date: string; answered: number; streak: number; lastGoalDate: string };
+type ThemePreference = "light" | "dark" | "system";
 type UserConfirmAction = { kind: "quiz" } | { kind: "logout" } | { kind: "delete-idea"; ideaId: string; label: string } | { kind: "delete-comment"; commentId: string; ideaId: string; label: string };
 type ModalName = "confirm" | "user-confirm" | "recovery" | "admin" | "idea" | "session" | "settings" | "leaderboard" | "member-profile";
 type PortalWindow = Window & { __classPortalHandleBack?: () => boolean };
@@ -314,6 +315,7 @@ export default function Home() {
   const localIdeasRef = useRef<Idea[]>([]);
   const lockedActionsRef = useRef(new Set<string>());
   const profileRequestRef = useRef(0);
+  const pressEffectsRef = useRef(true);
   const scoredQuestionIndexes = useRef(new Set<number>());
   const cardPointsRef = useRef(0);
   const closeModalRef = useRef<() => boolean>(() => false);
@@ -321,7 +323,10 @@ export default function Home() {
   const modalTriggerRef = useRef<HTMLElement | null>(null);
   const modalIsOpenRef = useRef(false);
   const modalLastFocusRef = useRef<Partial<Record<ModalName, HTMLElement>>>({});
-  const [theme, setTheme] = useState<"light" | "dark">("light");
+  const [themePreference, setThemePreference] = useState<ThemePreference>("light");
+  const [systemTheme, setSystemTheme] = useState<"light" | "dark">("light");
+  const [pressEffects, setPressEffects] = useState(true);
+  const theme = themePreference === "system" ? systemTheme : themePreference;
   const [authReady, setAuthReady] = useState(false);
   const [account, setAccount] = useState<LocalAccount | null>(null);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
@@ -422,7 +427,11 @@ export default function Home() {
     setIsAuthenticated(Boolean(storedAccount && savedSession === storedAccount.login));
     setAuthReady(true);
     const savedTheme = localStorage.getItem("class6b-theme");
-    if (savedTheme === "light" || savedTheme === "dark") setTheme(savedTheme);
+    if (savedTheme === "light" || savedTheme === "dark" || savedTheme === "system") setThemePreference(savedTheme);
+    if (localStorage.getItem("class6b-press-effects-v1") === "off") {
+      setPressEffects(false);
+      pressEffectsRef.current = false;
+    }
     const today = todayKey();
     let restoredDaily = initialDailyProgress();
     try {
@@ -495,12 +504,27 @@ export default function Home() {
   }, [authReady, isAuthenticated, cloudReady, showLeaderboard, leaderboardPeriod]);
 
   useEffect(() => {
+    const media = window.matchMedia?.("(prefers-color-scheme: dark)");
+    if (!media) return;
+    const syncSystemTheme = () => setSystemTheme(media.matches ? "dark" : "light");
+    syncSystemTheme();
+    media.addEventListener?.("change", syncSystemTheme);
+    return () => media.removeEventListener?.("change", syncSystemTheme);
+  }, []);
+
+  useEffect(() => {
     if (!authReady) return;
     document.documentElement.dataset.theme = theme;
-    localStorage.setItem("class6b-theme", theme);
+    localStorage.setItem("class6b-theme", themePreference);
     const themeColor = document.querySelector('meta[name="theme-color"]');
     if (themeColor) themeColor.setAttribute("content", theme === "dark" ? "#17151e" : "#f5f4fa");
-  }, [authReady, theme]);
+  }, [authReady, theme, themePreference]);
+
+  useEffect(() => {
+    if (!authReady) return;
+    localStorage.setItem("class6b-press-effects-v1", pressEffects ? "on" : "off");
+    document.documentElement.dataset.press = pressEffects ? "on" : "off";
+  }, [authReady, pressEffects]);
 
   useEffect(() => {
     const client = getSupabaseClient();
@@ -1660,6 +1684,7 @@ export default function Home() {
 
   useEffect(() => {
     let activeButton: HTMLButtonElement | null = null;
+    let activeGlow: HTMLSpanElement | null = null;
     let activePointerId: number | null = null;
     let startX = 0;
     let startY = 0;
@@ -1672,12 +1697,26 @@ export default function Home() {
       }
     }
 
+    function fadeGlow(glow: HTMLSpanElement | null, animate: boolean) {
+      if (!glow) return;
+      if (!animate) {
+        glow.remove();
+        return;
+      }
+      glow.classList.remove("is-growing");
+      glow.classList.add("is-fading");
+      window.setTimeout(() => glow.remove(), 340);
+    }
+
     function releasePress(animate: boolean) {
       const button = activeButton;
+      const glow = activeGlow;
       activeButton = null;
+      activeGlow = null;
       activePointerId = null;
       if (!button) return;
       button.classList.remove("press-live");
+      fadeGlow(glow, animate);
       if (!animate) {
         button.classList.remove("press-release");
         return;
@@ -1687,7 +1726,7 @@ export default function Home() {
       releaseTimer = window.setTimeout(() => {
         button.classList.remove("press-release");
         releaseTimer = null;
-      }, 520);
+      }, 560);
     }
 
     function stretchTowardPoint(button: HTMLButtonElement, clientX: number, clientY: number) {
@@ -1698,17 +1737,23 @@ export default function Home() {
       const nx = (x / rect.width - 0.5) * 2;
       const ny = (y / rect.height - 0.5) * 2;
       const compact = Math.min(rect.width, rect.height) < 48;
-      const base = compact ? 1.06 : 1.028;
-      const stretch = compact ? 0.075 : 0.042;
-      const shift = compact ? 2.2 : 2.4;
-      button.style.setProperty("--press-sx", (base + Math.abs(nx) * stretch).toFixed(4));
-      button.style.setProperty("--press-sy", (base + Math.abs(ny) * stretch).toFixed(4));
-      button.style.setProperty("--press-x", `${(nx * shift).toFixed(2)}px`);
-      button.style.setProperty("--press-y", `${(ny * shift * (compact ? 1 : 0.85)).toFixed(2)}px`);
+      const base = compact ? 1.09 : 1.038;
+      const stretchX = compact ? 0.11 : Math.min(0.1, 16 / rect.width);
+      const stretchY = compact ? 0.11 : 0.1;
+      const shiftX = compact ? 3.2 : 2.6;
+      const shiftY = compact ? 3.2 : 2.6;
+      button.style.setProperty("--press-sx", (base + Math.abs(nx) * stretchX).toFixed(4));
+      button.style.setProperty("--press-sy", (base + Math.abs(ny) * stretchY).toFixed(4));
+      button.style.setProperty("--press-x", `${(nx * shiftX).toFixed(2)}px`);
+      button.style.setProperty("--press-y", `${(ny * shiftY).toFixed(2)}px`);
+      button.style.setProperty("--press-lx", `${x.toFixed(2)}px`);
+      button.style.setProperty("--press-ly", `${y.toFixed(2)}px`);
+      button.style.setProperty("--press-d", `${Math.ceil(Math.hypot(rect.width, rect.height) * 1.45)}px`);
       return true;
     }
 
     function handlePointerDown(event: PointerEvent) {
+      if (!pressEffectsRef.current) return;
       if (!event.isPrimary) return;
       if (event.pointerType === "mouse" && event.button !== 0) return;
       if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
@@ -1719,8 +1764,15 @@ export default function Home() {
       clearReleaseTimer();
       target.classList.remove("press-release");
       if (!stretchTowardPoint(target, event.clientX, event.clientY)) return;
+      const glow = document.createElement("span");
+      glow.className = "press-glow";
+      glow.setAttribute("aria-hidden", "true");
+      target.appendChild(glow);
+      void target.offsetWidth;
       target.classList.add("press-live");
+      glow.classList.add("is-growing");
       activeButton = target;
+      activeGlow = glow;
       activePointerId = event.pointerId;
       startX = event.clientX;
       startY = event.clientY;
@@ -2164,7 +2216,41 @@ export default function Home() {
 
       {pendingDeckIndex !== null && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) closeSessionModal(); }}><section className="modal session-modal" aria-labelledby="session-title" aria-modal="true" role="dialog" data-modal="session"><button type="button" className="modal-close" disabled={startingDeck} onClick={closeSessionModal}>Закрыть</button><h2 id="session-title">Сколько вопросов?</h2><p className="modal-note">Осталось {questionCountLabel(pendingDeckRemaining)}. Выбери короткую тренировку или все оставшиеся.</p><div className="session-length-options" role="group" aria-label="Количество вопросов">{pendingSessionOptions.map((option) => <button type="button" key={option.value} disabled={startingDeck} aria-pressed={sessionLength === option.value} className={sessionLength === option.value ? "session-length-option selected" : "session-length-option"} onClick={() => setSessionLength(option.value)}><b>{option.value}</b><small>{option.label}</small></button>)}</div>{sessionError && <p className="error-message session-error" role="alert">{sessionError}</p>}<button type="button" className="primary-button" disabled={startingDeck} onClick={() => { void beginSelectedDeck(); }}>{startingDeck ? "Обновляю вопросы…" : `Начать · ${questionCountLabel(Math.min(sessionLength, pendingDeckRemaining))}`}</button></section></div>}
 
-      {showSettings && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowSettings(false); }}><section className="modal settings-modal" aria-labelledby="settings-title" aria-modal="true" role="dialog" data-modal="settings"><button type="button" className="modal-close" onClick={() => setShowSettings(false)}>Закрыть</button><div className="settings-heading"><span className="settings-mark"><Icon name="settings"/></span><div><h2 id="settings-title">Настройки</h2><p>Настрой приложение под себя</p></div></div><div className="setting-card"><div className="setting-copy"><b>Оформление</b><small>Выбери удобную тему</small></div><div className="theme-switch" role="group" aria-label="Тема оформления"><button type="button" aria-pressed={theme === "light"} className={theme === "light" ? "selected" : ""} onClick={() => setTheme("light")}>Светлая</button><button type="button" aria-pressed={theme === "dark"} className={theme === "dark" ? "selected" : ""} onClick={() => setTheme("dark")}>Тёмная</button></div></div>{canModerate && <button className="settings-admin" type="button" onClick={openAdminPanel}><span className="admin-indicator"/><span className="settings-admin-copy"><b>Админка</b><small>Управление идеями и аккаунтами</small></span><span className="settings-admin-open">Открыть →</span></button>}<button className="logout-button" type="button" onClick={requestLogout}>Выйти из аккаунта</button></section></div>}
+      {showSettings && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowSettings(false); }}><section className="modal settings-modal" aria-labelledby="settings-title" aria-modal="true" role="dialog" data-modal="settings">
+        <div className="settings-head">
+          <span className="settings-mark"><Icon name="settings"/></span>
+          <div className="settings-head-copy"><h2 id="settings-title">Настройки</h2><p>Тема, эффекты и аккаунт</p></div>
+          <button type="button" className="settings-close" aria-label="Закрыть настройки" title="Закрыть" onClick={() => setShowSettings(false)}><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+        </div>
+        <div className="settings-groups">
+          <section className="sett-group" aria-labelledby="settings-theme-label">
+            <h3 className="sett-label" id="settings-theme-label">Оформление</h3>
+            <div className="sett-card">
+              <div className="sett-copy"><b>Тема приложения</b><small>Светлая, тёмная или как в системе</small></div>
+              <div className="theme-switch" role="group" aria-label="Тема приложения">
+                <button type="button" aria-pressed={themePreference === "light"} className={themePreference === "light" ? "selected" : ""} onClick={() => setThemePreference("light")}>Светлая</button>
+                <button type="button" aria-pressed={themePreference === "dark"} className={themePreference === "dark" ? "selected" : ""} onClick={() => setThemePreference("dark")}>Тёмная</button>
+                <button type="button" aria-pressed={themePreference === "system"} className={themePreference === "system" ? "selected" : ""} onClick={() => setThemePreference("system")}>Система</button>
+              </div>
+            </div>
+          </section>
+          <section className="sett-group" aria-labelledby="settings-effects-label">
+            <h3 className="sett-label" id="settings-effects-label">Эффекты</h3>
+            <div className="sett-card sett-row">
+              <span className="sett-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3.5c3.2 3.7 5.5 6.5 5.5 9.7a5.5 5.5 0 0 1-11 0c0-3.2 2.3-6 5.5-9.7Z"/><path d="M9.7 13.8a2.3 2.3 0 0 0 2.3 2.3"/></svg></span>
+              <div className="sett-copy"><b>Жидкое стекло</b><small>Кнопки растут и тянутся к пальцу при нажатии</small></div>
+              <button type="button" role="switch" aria-checked={pressEffects} aria-label="Жидкое стекло" title={pressEffects ? "Выключить эффект" : "Включить эффект"} className={pressEffects ? "sett-switch on" : "sett-switch"} onClick={() => setPressEffects((value) => { const next = !value; pressEffectsRef.current = next; return next; })}><span aria-hidden="true"/></button>
+            </div>
+          </section>
+          <section className="sett-group" aria-labelledby="settings-account-label">
+            <h3 className="sett-label" id="settings-account-label">Аккаунт</h3>
+            <div className="sett-card sett-card-list">
+              {canModerate && <button type="button" className="sett-link" onClick={openAdminPanel}><span className="sett-icon" aria-hidden="true"><b>A</b></span><span className="sett-copy"><b>Админка</b><small>Идеи и аккаунты учеников</small></span><span className="sett-chevron" aria-hidden="true">›</span></button>}
+              <button type="button" className="sett-link danger" onClick={requestLogout}><span className="sett-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M10 5H7a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h3"/><path d="M15 8l4 4-4 4M19 12H9"/></svg></span><span className="sett-copy"><b>Выйти из аккаунта</b><small>Понадобится логин и пароль</small></span><span className="sett-chevron" aria-hidden="true">›</span></button>
+            </div>
+          </section>
+        </div>
+      </section></div>}
 
       {showAdminPanel && canModerate && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowAdminPanel(false); }}><section className="modal admin-panel" aria-labelledby="admin-panel-title" aria-modal="true" role="dialog" data-modal="admin">
         <button type="button" className="modal-close" onClick={() => setShowAdminPanel(false)}>Закрыть</button>
