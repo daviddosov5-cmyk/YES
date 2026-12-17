@@ -132,6 +132,12 @@ button:focus-visible, a:focus-visible, [role="button"]:focus-visible, [role="tab
 .quiz-finish-stats b { font-size: 17px; }
 .quiz-finish-stats small { color: var(--muted); font-size: 11px; }
 .quiz-finish-note { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.45; }
+.quiz-review-toggle { width: 100%; min-height: 46px; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 0 14px; text-align: left; border: 1px solid rgba(112,97,216,.32); border-radius: 13px; background: var(--accent-wash); color: var(--accent-dark); font-size: 12px; font-weight: 700; transition: transform .18s ease, background .2s ease, border-color .2s ease; }
+.quiz-review-toggle::after { content: "▾"; flex: none; font-size: 14px; transition: transform .2s ease; }
+.quiz-review-toggle[aria-expanded="true"]::after { transform: rotate(180deg); }
+.quiz-review-toggle:hover { transform: translateY(-1px); border-color: rgba(112,97,216,.5); }
+.quiz-review-toggle:active { transform: scale(.99); }
+.quiz-review-toggle:focus-visible { outline: 3px solid rgba(112,97,216,.34); outline-offset: 2px; }
 .quiz-review { display: grid; gap: 9px; }
 .quiz-review h3 { margin: 0; font-size: 14px; }
 .quiz-review-list { display: grid; gap: 8px; }

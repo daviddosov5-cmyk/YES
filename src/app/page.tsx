@@ -54,6 +54,15 @@ function formatPoints(points: number) {
   return `${points} ${pluralRu(points, "балл", "балла", "баллов")}`;
 }
 
+function normalizeCardPoints(points: number) {
+  return Math.max(0, Math.min(100000, Math.trunc(points)));
+}
+
+function wrongAnswerLabel(delta: number) {
+  if (delta >= 0) return "Ошибка · счёт не изменился";
+  return `Ошибка · −${formatPoints(Math.abs(delta))}`;
+}
+
 function ideaCountLabel(count: number) {
   return `${count} ${pluralRu(count, "идея", "идеи", "идей")}`;
 }
@@ -255,6 +264,7 @@ export default function Home() {
   const [sessionSkippedQuestions, setSessionSkippedQuestions] = useState(0);
   const [sessionPointsDelta, setSessionPointsDelta] = useState(0);
   const [sessionWrongQuestions, setSessionWrongQuestions] = useState<WrongAnswerReview[]>([]);
+  const [showSessionReview, setShowSessionReview] = useState(false);
   const [cardPoints, setCardPoints] = useState(0);
   const [daily, setDaily] = useState<DailyProgress>(() => ({ date: "", answered: 0, streak: 0, lastGoalDate: "" }));
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
@@ -292,7 +302,7 @@ export default function Home() {
     const storedVotes = localStorage.getItem("class6b-votes-v2");
     const storedCardPoints = Number(localStorage.getItem("class6b-card-points-v1") ?? "0");
     if (Number.isFinite(storedCardPoints)) {
-      cardPointsRef.current = Math.trunc(storedCardPoints);
+      cardPointsRef.current = normalizeCardPoints(storedCardPoints);
       setCardPoints(cardPointsRef.current);
     }
     if (storedNick) setNickname(storedNick);
@@ -574,7 +584,7 @@ export default function Home() {
         if (cancelled || error) return;
         const points = Number(data);
         if (!Number.isFinite(points)) return;
-        cardPointsRef.current = Math.trunc(points);
+        cardPointsRef.current = normalizeCardPoints(points);
         setCardPoints(cardPointsRef.current);
       });
       const connectedUserId = user.id;
@@ -1343,6 +1353,7 @@ export default function Home() {
     setSessionSkippedQuestions(0);
     setSessionPointsDelta(0);
     setSessionWrongQuestions([]);
+    setShowSessionReview(false);
     setCardAnswerError("");
     if (navigateToCards) setSection("cards");
   }
@@ -1374,7 +1385,7 @@ export default function Home() {
       if (!row) throw new Error("Empty answer result");
 
       const delta = Number(row.points_delta);
-      const totalAfter = Number(row.total_points);
+      const totalAfter = normalizeCardPoints(Number(row.total_points));
       const correctOptionIndex = Number(row.correct_option_index);
       const selectedOptionIndex = Number(row.selected_option_index);
       if (![delta, totalAfter, correctOptionIndex, selectedOptionIndex].every(Number.isFinite)) throw new Error("Invalid answer result");
@@ -1386,7 +1397,7 @@ export default function Home() {
         setSessionWrongQuestions((current) => [...current, { question, selectedOptionIndex, correctOptionIndex }]);
       }
       if (!row.already_answered) recordDailyAnswer();
-      cardPointsRef.current = Math.trunc(totalAfter);
+      cardPointsRef.current = totalAfter;
       setCardPoints(cardPointsRef.current);
       setDecks((current) => current.map((deck) => ({
         ...deck,
@@ -1478,6 +1489,7 @@ export default function Home() {
     setQuestionIndex(0);
     setSelectedAnswers({});
     setQuizFinished(false);
+    setShowSessionReview(false);
     setCardAnswerError("");
   }
 
@@ -1558,19 +1570,23 @@ export default function Home() {
               <div className="quiz-finish-score"><small>Изменение счёта</small><b className={sessionPointsDelta < 0 ? "negative" : "positive"}>{sessionPointsDelta > 0 ? "+" : sessionPointsDelta < 0 ? "−" : ""}{formatPoints(Math.abs(sessionPointsDelta))}</b></div>
               <div className="quiz-finish-stats"><div><b>{sessionCorrect}</b><small>верных</small></div><div><b>{sessionIncorrect}</b><small>ошибок</small></div><div><b>{sessionCorrect + sessionIncorrect ? `${Math.round((sessionCorrect / shuffledCards.length) * 100)}%` : "—"}</b><small>точность</small></div></div>
               {sessionCorrect + sessionIncorrect === 0 && sessionSkippedQuestions > 0 ? <p className="quiz-finish-note">Все вопросы уже решили на другом устройстве; повторно не показывал.</p> : sessionWrongQuestions.length ? <p className="quiz-finish-note">Ошибки учтены в результате. Каждый вопрос показывается только один раз.</p> : <p className="quiz-finish-note">Без ошибок. Отличная работа.</p>}
-              {sessionWrongQuestions.length > 0 && <div className="quiz-review">
-                <h3>Разбор ошибок</h3>
-                <div className="quiz-review-list">
-                  {sessionWrongQuestions.map((item, index) => <article className="quiz-review-card" key={`${item.question.id}-${index}`}>
-                    <div className="quiz-review-number">Вопрос {index + 1}</div>
-                    <b>{item.question.prompt}</b>
-                    <p className="quiz-review-wrong">Твой ответ: {item.question.options[item.selectedOptionIndex] ?? "—"}</p>
-                    <p className="quiz-review-correct">Правильный ответ: {item.question.options[item.correctOptionIndex] ?? "—"}</p>
-                    {item.question.explanation && <p className="quiz-review-explanation">{item.question.explanation}</p>}
-                  </article>)}
-                </div>
-                <p className="quiz-finish-note">Баллы за эти вопросы уже учтены и повторно не начисляются.</p>
-              </div>}
+              {sessionWrongQuestions.length > 0 && <>
+                <button type="button" className="quiz-review-toggle" aria-expanded={showSessionReview} aria-controls="quiz-review-panel" onClick={() => setShowSessionReview((visible) => !visible)}>
+                  {showSessionReview ? "Скрыть разбор ошибок" : `Разбор ошибок · ${questionCountLabel(sessionWrongQuestions.length)}`}
+                </button>
+                {showSessionReview && <div className="quiz-review" id="quiz-review-panel">
+                  <div className="quiz-review-list">
+                    {sessionWrongQuestions.map((item, index) => <article className="quiz-review-card" key={`${item.question.id}-${index}`}>
+                      <div className="quiz-review-number">Вопрос {index + 1}</div>
+                      <b>{item.question.prompt}</b>
+                      <p className="quiz-review-wrong">Твой ответ: {item.question.options[item.selectedOptionIndex] ?? "—"}</p>
+                      <p className="quiz-review-correct">Правильный ответ: {item.question.options[item.correctOptionIndex] ?? "—"}</p>
+                      {item.question.explanation && <p className="quiz-review-explanation">{item.question.explanation}</p>}
+                    </article>)}
+                  </div>
+                  <p className="quiz-finish-note">Баллы за эти вопросы уже учтены и повторно не начисляются.</p>
+                </div>}
+              </>}
               {sessionSkippedQuestions > 0 && sessionCorrect + sessionIncorrect > 0 && <p className="quiz-finish-note">Пропущено {sessionSkippedQuestions}: их уже решили на другом устройстве.</p>}
               <button className="back-link" type="button" onClick={returnToDecks}>К наборам</button>
             </div>
@@ -1579,7 +1595,7 @@ export default function Home() {
               <div className="card-rank-card">
                 <div className="card-rank-heading"><div><small>Звание за карточки</small><b>{cardRank.name}</b></div><div className="rank-heading-actions"><span>Счёт: {cardPoints}</span><button type="button" className="rank-leaderboard-button" aria-label="Открыть таблицу лидеров" title="Таблица лидеров" onClick={() => setShowLeaderboard(true)}><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M8 4h8v5a4 4 0 0 1-8 0V4Z"/><path d="M8 6H5v2a4 4 0 0 0 4 4m7-6h3v2a4 4 0 0 1-4 4M12 13v5m-4 2h8m-6-2h4"/></svg></button></div></div>
                 {cardRank.nextRank && <><div className="rank-progress-track"><span style={{ width: `${cardRankProgress}%` }}/></div><small className="rank-next-label">До звания «{cardRank.nextRank.name}» — {formatPoints(Math.max(0, cardRank.nextRank.minPoints - cardPoints))}</small></>}
-                <small className="rank-rule">Верный ответ: +1 · ошибка: −2</small>
+                <small className="rank-rule">Верный ответ: +1 · ошибка: −2 · счёт не ниже 0</small>
               </div>
               <div className="home-decks">
                 {decks.map((deck, index) => <button className="glass-row" key={deck.subject} disabled={cardBankLoaded && !deck.cards.length} onClick={() => openDeckOptions(index)}>
@@ -1598,7 +1614,7 @@ export default function Home() {
               <div className="quiz-progress-block">
                 <div className="quiz-progress-label"><span>Вопросов завершено</span><b>{completedQuestions} из {shuffledCards.length}</b></div>
                 <div className="quiz-progress-track"><span style={{ width: `${shuffledCards.length ? (completedQuestions / shuffledCards.length) * 100 : 0}%` }}/></div>
-                <small>За верный ответ +1 балл, за ошибку −2.</small>
+                <small>За верный ответ +1 балл, за ошибку −2. Счёт не опускается ниже 0.</small>
               </div>
               {cardAnswerError && <p className="error-message" role="alert">{cardAnswerError}</p>}
               <div className="quiz-question-list">
@@ -1618,7 +1634,7 @@ export default function Home() {
                     </button>)}
                   </div>
                   {submittedCurrentQuestion !== undefined && <div className={submittedCurrentQuestion.optionIndex === submittedCurrentQuestion.correctOptionIndex ? "answer-feedback correct-feedback" : "answer-feedback wrong-feedback"}>
-                    <b>{submittedCurrentQuestion.alreadyAnswered ? "Этот вопрос уже решали · повтор без очков" : submittedCurrentQuestion.delta > 0 ? "Верно · +1 балл" : "Ошибка · −2 балла"}</b>
+                    <b>{submittedCurrentQuestion.alreadyAnswered ? "Этот вопрос уже решали · повтор без очков" : submittedCurrentQuestion.optionIndex === submittedCurrentQuestion.correctOptionIndex ? submittedCurrentQuestion.delta > 0 ? `Верно · +${formatPoints(submittedCurrentQuestion.delta)}` : "Верно · счёт не изменился" : wrongAnswerLabel(submittedCurrentQuestion.delta)}</b>
                     <p>{currentQuestion.explanation}</p>
                     <small className="score-after-answer">После ответа: {formatPoints(submittedCurrentQuestion.totalAfter)}</small>
                   </div>}
@@ -1674,7 +1690,7 @@ export default function Home() {
         {leaderboardLoading && !leaderboard.length && <p className="leaderboard-empty" role="status">Загружаю результаты…</p>}
         {leaderboardError && <p className="leaderboard-empty" role="alert">{leaderboardError}</p>}
         {!leaderboardError && !leaderboardLoading && !leaderboard.length && <p className="leaderboard-empty">{hasSupabaseConfig() ? cloudReady ? "Пока нет результатов. Реши первый вопрос, чтобы попасть в список." : "Подключаем общее хранилище…" : "Общий рейтинг появится после подключения хранилища."}</p>}
-        {leaderboard.length > 0 && <ol className="leaderboard-list">{leaderboard.map((entry) => <li className={entry.is_current_user ? "leaderboard-row current" : "leaderboard-row"} key={`${entry.rank_position}-${entry.display_name}`}><span className="leaderboard-position">{entry.rank_position}</span><b>{entry.display_name}</b><span className="leaderboard-points">{formatPoints(entry.points)}</span></li>)}</ol>}
+        {leaderboard.length > 0 && <ol className="leaderboard-list">{leaderboard.map((entry) => <li className={entry.is_current_user ? "leaderboard-row current" : "leaderboard-row"} key={`${entry.rank_position}-${entry.display_name}`}><span className="leaderboard-position">{entry.rank_position}</span><b>{entry.display_name}</b><span className="leaderboard-points">{formatPoints(Math.max(0, entry.points))}</span></li>)}</ol>}
       </section></div>}
 
       {showForm && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !ideaSubmitting) setShowForm(false); }}><form className="modal" onSubmit={saveIdea} role="dialog" aria-modal="true" aria-labelledby="idea-form-title" data-modal="idea"><button type="button" className="modal-close" disabled={ideaSubmitting} onClick={() => setShowForm(false)}>Закрыть</button><h2 id="idea-form-title">Новая идея для 15 минут</h2><label>Название<input required maxLength={70} disabled={ideaSubmitting} data-autofocus value={ideaTitle} onChange={(event) => setIdeaTitle(event.target.value)} placeholder="Например, викторина по математике"/></label><label>Описание<textarea maxLength={500} disabled={ideaSubmitting} value={ideaDetails} onChange={(event) => setIdeaDetails(event.target.value)} placeholder="Коротко опиши идею"/></label><p className="modal-note">Идея появится после проверки администратором.</p><button className="primary-button" type="submit" disabled={ideaSubmitting}>{ideaSubmitting ? "Отправляю…" : "Отправить"}</button></form></div>}
