@@ -1658,6 +1658,110 @@ export default function Home() {
     refreshCommentsRef.current = refreshComments;
   });
 
+  useEffect(() => {
+    let activeButton: HTMLButtonElement | null = null;
+    let activePointerId: number | null = null;
+    let startX = 0;
+    let startY = 0;
+    let releaseTimer: number | null = null;
+
+    function clearReleaseTimer() {
+      if (releaseTimer !== null) {
+        window.clearTimeout(releaseTimer);
+        releaseTimer = null;
+      }
+    }
+
+    function releasePress(animate: boolean) {
+      const button = activeButton;
+      activeButton = null;
+      activePointerId = null;
+      if (!button) return;
+      button.classList.remove("press-live");
+      if (!animate) {
+        button.classList.remove("press-release");
+        return;
+      }
+      button.classList.add("press-release");
+      clearReleaseTimer();
+      releaseTimer = window.setTimeout(() => {
+        button.classList.remove("press-release");
+        releaseTimer = null;
+      }, 520);
+    }
+
+    function stretchTowardPoint(button: HTMLButtonElement, clientX: number, clientY: number) {
+      const rect = button.getBoundingClientRect();
+      if (!rect.width || !rect.height) return false;
+      const x = Math.min(Math.max(clientX - rect.left, 0), rect.width);
+      const y = Math.min(Math.max(clientY - rect.top, 0), rect.height);
+      const nx = (x / rect.width - 0.5) * 2;
+      const ny = (y / rect.height - 0.5) * 2;
+      const compact = Math.min(rect.width, rect.height) < 48;
+      const base = compact ? 1.06 : 1.028;
+      const stretch = compact ? 0.075 : 0.042;
+      const shift = compact ? 2.2 : 2.4;
+      button.style.setProperty("--press-sx", (base + Math.abs(nx) * stretch).toFixed(4));
+      button.style.setProperty("--press-sy", (base + Math.abs(ny) * stretch).toFixed(4));
+      button.style.setProperty("--press-x", `${(nx * shift).toFixed(2)}px`);
+      button.style.setProperty("--press-y", `${(ny * shift * (compact ? 1 : 0.85)).toFixed(2)}px`);
+      return true;
+    }
+
+    function handlePointerDown(event: PointerEvent) {
+      if (!event.isPrimary) return;
+      if (event.pointerType === "mouse" && event.button !== 0) return;
+      if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+      const target = event.target instanceof Element ? event.target.closest("button") : null;
+      if (!(target instanceof HTMLButtonElement)) return;
+      if (target.disabled || target.getAttribute("aria-disabled") === "true") return;
+      if (activeButton) releasePress(false);
+      clearReleaseTimer();
+      target.classList.remove("press-release");
+      if (!stretchTowardPoint(target, event.clientX, event.clientY)) return;
+      target.classList.add("press-live");
+      activeButton = target;
+      activePointerId = event.pointerId;
+      startX = event.clientX;
+      startY = event.clientY;
+    }
+
+    function handlePointerMove(event: PointerEvent) {
+      if (!activeButton || event.pointerId !== activePointerId) return;
+      if (Math.hypot(event.clientX - startX, event.clientY - startY) > 18) {
+        releasePress(false);
+        return;
+      }
+      stretchTowardPoint(activeButton, event.clientX, event.clientY);
+    }
+
+    function handlePointerEnd(event: PointerEvent) {
+      if (!activeButton || event.pointerId !== activePointerId) return;
+      releasePress(event.type === "pointerup");
+    }
+
+    function handlePageHide() {
+      releasePress(false);
+    }
+
+    document.addEventListener("pointerdown", handlePointerDown, { passive: true });
+    window.addEventListener("pointermove", handlePointerMove, { passive: true });
+    window.addEventListener("pointerup", handlePointerEnd, { passive: true });
+    window.addEventListener("pointercancel", handlePointerEnd, { passive: true });
+    window.addEventListener("blur", handlePageHide);
+    document.addEventListener("visibilitychange", handlePageHide);
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown);
+      window.removeEventListener("pointermove", handlePointerMove);
+      window.removeEventListener("pointerup", handlePointerEnd);
+      window.removeEventListener("pointercancel", handlePointerEnd);
+      window.removeEventListener("blur", handlePageHide);
+      document.removeEventListener("visibilitychange", handlePageHide);
+      clearReleaseTimer();
+      releasePress(false);
+    };
+  }, []);
+
   function navigateFromBottomBar(nextSection: Section) {
     if (nextSection === section) return;
     const nextIndex = navigationItems.findIndex(([key]) => key === nextSection);

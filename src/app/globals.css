@@ -239,7 +239,7 @@ button:focus-visible, a:focus-visible, [role="button"]:focus-visible, [role="tab
 .leaderboard-period-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin: 0 0 12px; padding: 4px; border: 1px solid var(--line); border-radius: 13px; background: rgba(110,101,152,.07); }
 .leaderboard-period-tab { min-height: 42px; border: 1px solid transparent; border-radius: 9px; background: transparent; color: var(--muted); font-size: 11px; font-weight: 700; transition: background .2s ease, color .2s ease, border-color .2s ease; }
 .leaderboard-period-tab.active { border-color: rgba(255,255,255,.86); background: var(--surface-solid); color: var(--accent-dark); box-shadow: 0 3px 10px rgba(35,29,69,.08); }
-.leaderboard-row { min-height: 34px; display: block; padding: 0; border: 1px solid transparent; border-radius: 10px; background: rgba(255,255,255,.24); font-size: 10px; overflow: hidden; }
+.leaderboard-row { min-height: 34px; display: block; padding: 0; border: 1px solid transparent; border-radius: 10px; background: rgba(255,255,255,.24); font-size: 10px; overflow: visible; }
 .leaderboard-entry { width: 100%; min-height: 42px; display: grid; grid-template-columns: 23px minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 6px 8px; border: 0; border-radius: inherit; background: transparent; color: inherit; text-align: left; font-size: inherit; transition: background .2s ease; }
 .leaderboard-entry:hover { background: rgba(112,97,216,.08); }
 .leaderboard-entry:focus-visible { outline: 3px solid rgba(112,97,216,.34); outline-offset: -3px; }
@@ -556,6 +556,25 @@ html[data-theme="dark"] .bottom-tab.active { background: transparent; color: #de
 html[data-theme="dark"] .suggest-plus { border-color: rgba(232,226,255,.2); color: #c5baff; background: rgba(67,61,88,.56); box-shadow: 0 8px 20px rgba(0,0,0,.2), inset 0 1px 0 rgba(255,255,255,.12); }
 .session-length-options { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 
+/* Elastic press feedback: the button swells and stretches toward the finger. */
+button { touch-action: manipulation; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+button.press-live {
+  position: relative;
+  z-index: 2;
+  transform: translate3d(var(--press-x, 0px), var(--press-y, 0px), 0) scale(var(--press-sx, 1.04), var(--press-sy, 1.04)) !important;
+  transition: transform .16s cubic-bezier(.2,.9,.3,1), filter .16s ease !important;
+  filter: brightness(1.045) saturate(1.06);
+  will-change: transform;
+}
+button.press-release {
+  transform: translate3d(0, 0, 0) scale(1, 1) !important;
+  transition: transform .48s cubic-bezier(.16,1.5,.3,1), filter .3s ease !important;
+  filter: none;
+  will-change: transform;
+}
+html[data-theme="dark"] button.press-live { filter: brightness(1.075) saturate(1.06); }
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+  button.press-live, button.press-release { transform: none !important; filter: none !important; transition: none !important; }
 }
