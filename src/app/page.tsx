@@ -2242,8 +2242,8 @@ export default function Home() {
             <h3 className="sett-label" id="settings-effects-label">Эффекты</h3>
             <div className="sett-card sett-row">
               <span className="sett-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3.5c3.2 3.7 5.5 6.5 5.5 9.7a5.5 5.5 0 0 1-11 0c0-3.2 2.3-6 5.5-9.7Z"/><path d="M9.7 13.8a2.3 2.3 0 0 0 2.3 2.3"/></svg></span>
-              <div className="sett-copy"><b>Жидкое стекло</b><small>Кнопки растут и тянутся к пальцу при нажатии</small></div>
-              <button type="button" role="switch" aria-checked={pressEffects} aria-label="Жидкое стекло" title={pressEffects ? "Выключить эффект" : "Включить эффект"} className={pressEffects ? "sett-switch on" : "sett-switch"} onClick={() => setPressEffects((value) => { const next = !value; pressEffectsRef.current = next; return next; })}><span aria-hidden="true"/></button>
+              <div className="sett-copy"><b>Жидкое стекло</b><small>Размытие фона, блики и отклик кнопок</small></div>
+              <button type="button" role="switch" aria-checked={pressEffects} aria-label="Жидкое стекло" title={pressEffects ? "Выключить жидкое стекло" : "Включить жидкое стекло"} className={pressEffects ? "sett-switch on" : "sett-switch"} onClick={() => setPressEffects((value) => { const next = !value; pressEffectsRef.current = next; return next; })}><span aria-hidden="true"/></button>
             </div>
           </section>
           <section className="sett-group" aria-labelledby="settings-account-label">

@@ -648,6 +648,62 @@ html[data-theme="dark"] .top-settings::after, html[data-theme="dark"] .suggest-p
   opacity: .8;
 }
 
+/* «Жидкое стекло» выключено: убираем размытие, блики и преломляющие кромки, оставляем обычные плотные панели. */
+html[data-press="off"] *,
+html[data-press="off"] *::before,
+html[data-press="off"] *::after {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+html[data-press="off"] .glass-row::before,
+html[data-press="off"] .empty-state::before,
+html[data-press="off"] .deck-card::before,
+html[data-press="off"] .quiz-panel::before,
+html[data-press="off"] .activity-row::before,
+html[data-press="off"] .idea-row::before,
+html[data-press="off"] .bottom-nav::before,
+html[data-press="off"] .top-settings::after,
+html[data-press="off"] .suggest-plus::after,
+html[data-press="off"] .primary-button::after,
+html[data-press="off"] .auth-submit::after,
+html[data-press="off"] .vote-button::after {
+  display: none !important;
+}
+html[data-press="off"] .glass-row,
+html[data-press="off"] .empty-state,
+html[data-press="off"] .deck-card,
+html[data-press="off"] .quiz-panel,
+html[data-press="off"] .activity-row,
+html[data-press="off"] .idea-row,
+html[data-press="off"] .featured-activity,
+html[data-press="off"] .profile-summary,
+html[data-press="off"] .card-rank-card,
+html[data-press="off"] .modal,
+html[data-press="off"] .modal.settings-modal,
+html[data-press="off"] .auth-form,
+html[data-press="off"] .profile-bar,
+html[data-press="off"] .bottom-nav,
+html[data-press="off"] .top-settings,
+html[data-press="off"] .suggest-plus,
+html[data-press="off"] .vote-button,
+html[data-press="off"] .auth-tab.active {
+  background: var(--surface-solid) !important;
+  box-shadow: 0 8px 22px rgba(46, 39, 82, .09) !important;
+}
+html[data-press="off"] .bottom-nav {
+  box-shadow: 0 10px 26px rgba(46, 39, 82, .16) !important;
+}
+html[data-press="off"] .nav-active-indicator {
+  background: var(--accent-wash) !important;
+  box-shadow: none !important;
+}
+html[data-press="off"] .auth-form input {
+  background: var(--page) !important;
+}
+html[data-press="off"] .modal-backdrop {
+  background: rgba(15, 14, 26, .46) !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
   button.press-live, button.press-release { transform: none !important; filter: none !important; transition: none !important; }
