@@ -17,13 +17,16 @@ type CardRank = { name: string; minPoints: number; nextRank: { name: string; min
 type SubmittedAnswer = { optionIndex: number; correctOptionIndex: number; delta: number; totalAfter: number; alreadyAnswered: boolean };
 type WrongAnswerReview = { question: Flashcard; selectedOptionIndex: number; correctOptionIndex: number };
 type CardQuestionRow = { question_id: string; prompt: string; options: string[]; explanation: string; topic: string };
-type LeaderboardEntry = { rank_position: number; display_name: string; points: number; is_current_user: boolean };
+type LeaderboardEntry = { rank_position: number; user_id: string | null; display_name: string; points: number; is_current_user: boolean };
+type LeaderboardPeriod = "all" | "week";
+type CloudMemberProfile = { user_id: string; display_name: string; author_ids: string[]; ideas_count: number; reputation: number; card_points: number; weekly_points: number; is_current_user: boolean };
+type IdeaComment = { id: string; idea_id: string; author_id: string; author_name: string; body: string; created_at: string };
 type IconName = "home" | "cards" | "activities" | "profile" | "settings";
 type AuthMode = "login" | "register" | "recover";
 type LocalAccount = { login: string; passwordSalt: string; passwordHash: string; recoverySalt: string; recoveryHash: string };
 type DailyProgress = { date: string; answered: number; streak: number; lastGoalDate: string };
-type UserConfirmAction = { kind: "quiz" } | { kind: "logout" } | { kind: "delete-idea"; ideaId: string; label: string };
-type ModalName = "confirm" | "user-confirm" | "recovery" | "admin" | "idea" | "session" | "settings" | "leaderboard";
+type UserConfirmAction = { kind: "quiz" } | { kind: "logout" } | { kind: "delete-idea"; ideaId: string; label: string } | { kind: "delete-comment"; commentId: string; ideaId: string; label: string };
+type ModalName = "confirm" | "user-confirm" | "recovery" | "admin" | "idea" | "session" | "settings" | "leaderboard" | "member-profile";
 type PortalWindow = Window & { __classPortalHandleBack?: () => boolean };
 
 const DAILY_GOAL = 10;
@@ -65,6 +68,25 @@ function wrongAnswerLabel(delta: number) {
 
 function ideaCountLabel(count: number) {
   return `${count} ${pluralRu(count, "идея", "идеи", "идей")}`;
+}
+
+function formatCommentDate(value: string) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleString("ru-RU", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+}
+
+function commentDeletePreview(text: string) {
+  const clean = text.trim();
+  return clean.length > 70 ? `${clean.slice(0, 70)}…` : clean;
+}
+
+function isMissingCommentsError(error: { code?: string; message?: string }) {
+  return error.code === "42P01" || error.code === "PGRST205" || /class_idea_comments|could not find the table|does not exist/i.test(error.message ?? "");
+}
+
+function isMissingProfileFunctionError(error: { code?: string; message?: string }) {
+  return error.code === "PGRST202" || error.code === "42883" || /get_class_member_profile|could not find the function|does not exist/i.test(error.message ?? "");
 }
 
 function dayCountLabel(count: number) {
@@ -270,14 +292,32 @@ export default function Home() {
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
   const [leaderboardError, setLeaderboardError] = useState("");
   const [leaderboardLoading, setLeaderboardLoading] = useState(false);
+  const [leaderboardPeriod, setLeaderboardPeriod] = useState<LeaderboardPeriod>("all");
+  const [weeklyLeaderboard, setWeeklyLeaderboard] = useState<LeaderboardEntry[]>([]);
+  const [weeklyLeaderboardError, setWeeklyLeaderboardError] = useState("");
+  const [weeklyLeaderboardLoading, setWeeklyLeaderboardLoading] = useState(false);
+  const [profileMemberId, setProfileMemberId] = useState<string | null>(null);
+  const [memberProfile, setMemberProfile] = useState<CloudMemberProfile | null>(null);
+  const [memberProfileError, setMemberProfileError] = useState("");
+  const [memberProfileLoading, setMemberProfileLoading] = useState(false);
+  const [commentsByIdea, setCommentsByIdea] = useState<Record<string, IdeaComment[]>>({});
+  const [commentsLoaded, setCommentsLoaded] = useState(false);
+  const [commentsLoading, setCommentsLoading] = useState(false);
+  const [commentsUnavailable, setCommentsUnavailable] = useState("");
+  const [openCommentsIds, setOpenCommentsIds] = useState<string[]>([]);
+  const [commentDrafts, setCommentDrafts] = useState<Record<string, string>>({});
+  const [commentSubmittingId, setCommentSubmittingId] = useState<string | null>(null);
+  const [commentErrors, setCommentErrors] = useState<Record<string, string>>({});
   const [isCloudAdmin, setIsCloudAdmin] = useState(false);
   const [cloudReady, setCloudReady] = useState(false);
   const [cloudError, setCloudError] = useState("");
   const localIdeasRef = useRef<Idea[]>([]);
   const lockedActionsRef = useRef(new Set<string>());
+  const profileRequestRef = useRef(0);
   const scoredQuestionIndexes = useRef(new Set<number>());
   const cardPointsRef = useRef(0);
   const closeModalRef = useRef<() => boolean>(() => false);
+  const refreshCommentsRef = useRef<() => Promise<boolean>>(async () => false);
   const modalTriggerRef = useRef<HTMLElement | null>(null);
   const modalIsOpenRef = useRef(false);
   const modalLastFocusRef = useRef<Partial<Record<ModalName, HTMLElement>>>({});
@@ -294,7 +334,55 @@ export default function Home() {
   const [authNotice, setAuthNotice] = useState("");
   const [recoveryCodeToShow, setRecoveryCodeToShow] = useState("");
   const [recoveryCopied, setRecoveryCopied] = useState(false);
-  const topModal: ModalName | null = pendingAdminDelete ? "confirm" : confirmAction ? "user-confirm" : recoveryCodeToShow ? "recovery" : showAdminPanel ? "admin" : showForm ? "idea" : pendingDeckIndex !== null ? "session" : showSettings ? "settings" : showLeaderboard ? "leaderboard" : null;
+  const topModal: ModalName | null = pendingAdminDelete ? "confirm" : confirmAction ? "user-confirm" : recoveryCodeToShow ? "recovery" : profileMemberId ? "member-profile" : showAdminPanel ? "admin" : showForm ? "idea" : pendingDeckIndex !== null ? "session" : showSettings ? "settings" : showLeaderboard ? "leaderboard" : null;
+
+  function lockAction(key: string) {
+    if (lockedActionsRef.current.has(key)) return false;
+    lockedActionsRef.current.add(key);
+    return true;
+  }
+
+  function unlockAction(key: string) {
+    window.setTimeout(() => lockedActionsRef.current.delete(key), 500);
+  }
+
+  async function refreshComments() {
+    const client = getSupabaseClient();
+    if (!client) {
+      setCommentsLoaded(true);
+      setCommentsUnavailable("Комментарии доступны только при подключённом общем хранилище.");
+      return false;
+    }
+    if (!lockAction("load-comments")) return false;
+    setCommentsLoading(true);
+    try {
+      const { data, error } = await client.from("class_idea_comments")
+        .select("id,idea_id,author_id,author_name,body,created_at")
+        .order("created_at", { ascending: true });
+      if (error) {
+        setCommentsLoaded(true);
+        setCommentsUnavailable(isMissingCommentsError(error)
+          ? "Комментарии пока недоступны. Попроси администратора обновить базу."
+          : "Не удалось загрузить комментарии. Проверь интернет и попробуй ещё раз.");
+        return false;
+      }
+      const grouped: Record<string, IdeaComment[]> = {};
+      for (const row of ((data ?? []) as IdeaComment[])) {
+        (grouped[row.idea_id] ??= []).push(row);
+      }
+      setCommentsByIdea(grouped);
+      setCommentsUnavailable("");
+      setCommentsLoaded(true);
+      return true;
+    } catch {
+      setCommentsLoaded(true);
+      setCommentsUnavailable("Не удалось загрузить комментарии. Проверь интернет и попробуй ещё раз.");
+      return false;
+    } finally {
+      setCommentsLoading(false);
+      unlockAction("load-comments");
+    }
+  }
 
   useEffect(() => {
     const storedNick = localStorage.getItem("class6b-nickname");
@@ -376,24 +464,35 @@ export default function Home() {
     if (!authReady || !isAuthenticated || !cloudReady || !showLeaderboard || !client) return;
 
     let cancelled = false;
+    const isWeekly = leaderboardPeriod === "week";
     const refreshLeaderboard = async () => {
-      setLeaderboardLoading(true);
-      const { data, error } = await client.rpc("get_class_card_leaderboard");
+      if (isWeekly) setWeeklyLeaderboardLoading(true);
+      else setLeaderboardLoading(true);
+      const { data, error } = await client.rpc(isWeekly ? "get_class_card_weekly_leaderboard" : "get_class_card_leaderboard");
       if (cancelled) return;
       if (error) {
-        setLeaderboardError("Список лидеров пока недоступен. Попробуй позже или попроси администратора обновить приложение.");
-        setLeaderboard([]);
+        if (isWeekly) {
+          setWeeklyLeaderboardError("Недельный рейтинг пока недоступен. Попроси администратора обновить базу.");
+          setWeeklyLeaderboard([]);
+        } else {
+          setLeaderboardError("Список лидеров пока недоступен. Попробуй позже или попроси администратора обновить приложение.");
+          setLeaderboard([]);
+        }
+      } else if (isWeekly) {
+        setWeeklyLeaderboardError("");
+        setWeeklyLeaderboard((Array.isArray(data) ? data : []) as LeaderboardEntry[]);
       } else {
         setLeaderboardError("");
         setLeaderboard((Array.isArray(data) ? data : []) as LeaderboardEntry[]);
       }
-      setLeaderboardLoading(false);
+      if (isWeekly) setWeeklyLeaderboardLoading(false);
+      else setLeaderboardLoading(false);
     };
 
     void refreshLeaderboard();
     const timer = window.setInterval(() => { void refreshLeaderboard(); }, 10_000);
     return () => { cancelled = true; window.clearInterval(timer); };
-  }, [authReady, isAuthenticated, cloudReady, showLeaderboard]);
+  }, [authReady, isAuthenticated, cloudReady, showLeaderboard, leaderboardPeriod]);
 
   useEffect(() => {
     if (!authReady) return;
@@ -410,6 +509,7 @@ export default function Home() {
     let cancelled = false;
     let channel: ReturnType<typeof client.channel> | null = null;
     let accountChannel: ReturnType<typeof client.channel> | null = null;
+    let commentsChannel: ReturnType<typeof client.channel> | null = null;
     let accountCheckTimer: ReturnType<typeof setInterval> | null = null;
     let verifyCloudUser: (() => void) | null = null;
     let accountWasDeleted = false;
@@ -437,6 +537,18 @@ export default function Home() {
       setCloudReady(false);
       setCardBankLoaded(false);
       setCloudError("");
+      setCommentsByIdea({});
+      setCommentsLoaded(false);
+      setCommentsLoading(false);
+      setCommentsUnavailable("");
+      setOpenCommentsIds([]);
+      setCommentDrafts({});
+      setCommentErrors({});
+      setProfileMemberId(null);
+      setMemberProfile(null);
+      setMemberProfileError("");
+      setLeaderboard([]);
+      setWeeklyLeaderboard([]);
       setAuthMode("register");
       setAuthLogin("");
       setAuthPassword("");
@@ -594,6 +706,12 @@ export default function Home() {
       accountChannel = client.channel("class-account-events")
         .on("postgres_changes", { event: "INSERT", schema: "public", table: "class_account_events", filter: `user_id=eq.${connectedUserId}` }, () => { void clearDeletedAccount(); })
         .subscribe();
+      void refreshCommentsRef.current().then((loaded) => {
+        if (cancelled || !loaded) return;
+        commentsChannel = client.channel("class-comments-live")
+          .on("postgres_changes", { event: "*", schema: "public", table: "class_idea_comments" }, () => { void refreshCommentsRef.current(); })
+          .subscribe();
+      });
       const checkDeletedAccount = () => {
         void client.auth.getUser().then(({ data, error }) => {
           if (error && isDeletedUserError(error)) clearDeletedAccount();
@@ -616,6 +734,7 @@ export default function Home() {
       }
       if (channel) void client.removeChannel(channel);
       if (accountChannel) void client.removeChannel(accountChannel);
+      if (commentsChannel) void client.removeChannel(commentsChannel);
     };
   }, [authReady, isAuthenticated, nickname, account]);
 
@@ -626,14 +745,123 @@ export default function Home() {
     profile: "Мой профиль",
   };
 
-  function lockAction(key: string) {
-    if (lockedActionsRef.current.has(key)) return false;
-    lockedActionsRef.current.add(key);
-    return true;
+  function toggleIdeaComments(ideaId: string) {
+    const willOpen = !openCommentsIds.includes(ideaId);
+    setOpenCommentsIds((current) => willOpen ? [...current, ideaId] : current.filter((id) => id !== ideaId));
+    if (willOpen && !commentsLoaded && !commentsLoading) void refreshComments();
   }
 
-  function unlockAction(key: string) {
-    window.setTimeout(() => lockedActionsRef.current.delete(key), 500);
+  async function submitComment(event: React.FormEvent<HTMLFormElement>, ideaId: string) {
+    event.preventDefault();
+    const body = (commentDrafts[ideaId] ?? "").trim();
+    if (!body) return;
+    const actionKey = `comment:${ideaId}`;
+    if (!lockAction(actionKey)) return;
+    setCommentErrors((current) => {
+      const next = { ...current };
+      delete next[ideaId];
+      return next;
+    });
+    const setIdeaError = (message: string) => setCommentErrors((current) => ({ ...current, [ideaId]: message }));
+    const client = getSupabaseClient();
+    if (!client) {
+      setIdeaError("Комментарии доступны только при подключённом общем хранилище.");
+      unlockAction(actionKey);
+      return;
+    }
+    if (!cloudReady) {
+      setIdeaError("Общее хранилище ещё подключается. Попробуй через секунду.");
+      unlockAction(actionKey);
+      return;
+    }
+    setCommentSubmittingId(ideaId);
+    try {
+      const { data: userData, error: userError } = await client.auth.getUser();
+      if (userError || !userData.user) {
+        setIdeaError("Не удалось отправить комментарий. Проверь подключение и попробуй ещё раз.");
+        return;
+      }
+      const newComment = {
+        id: randomUuid(),
+        idea_id: ideaId,
+        author_id: userData.user.id,
+        author_name: (nickname.trim() || "Ученик").slice(0, 32),
+        body,
+      };
+      const { data, error } = await client.from("class_idea_comments")
+        .insert(newComment)
+        .select("id,idea_id,author_id,author_name,body,created_at")
+        .single();
+      if (error || !data) {
+        if (error && isMissingCommentsError(error)) {
+          setCommentsUnavailable("Комментарии пока недоступны. Попроси администратора обновить базу.");
+        }
+        setIdeaError("Не удалось отправить комментарий. Попробуй ещё раз.");
+        return;
+      }
+      const saved = data as IdeaComment;
+      setCommentsByIdea((current) => ({
+        ...current,
+        [ideaId]: [...(current[ideaId] ?? []).filter((comment) => comment.id !== saved.id), saved],
+      }));
+      setCommentsUnavailable("");
+      setCommentsLoaded(true);
+      setCommentDrafts((current) => ({ ...current, [ideaId]: "" }));
+    } catch {
+      setIdeaError("Не удалось отправить комментарий. Проверь подключение и попробуй ещё раз.");
+    } finally {
+      setCommentSubmittingId(null);
+      unlockAction(actionKey);
+    }
+  }
+
+  async function openMemberProfile(userId: string) {
+    const actionKey = `profile:${userId}`;
+    if (!lockAction(actionKey)) return;
+    const requestId = profileRequestRef.current + 1;
+    profileRequestRef.current = requestId;
+    setProfileMemberId(userId);
+    setMemberProfile(null);
+    setMemberProfileError("");
+    setMemberProfileLoading(false);
+    const client = getSupabaseClient();
+    if (!client) {
+      setMemberProfileError("Профили других учеников доступны только при подключённом общем хранилище.");
+      unlockAction(actionKey);
+      return;
+    }
+    if (!cloudReady) {
+      setMemberProfileError("Общее хранилище ещё подключается. Попробуй через секунду.");
+      unlockAction(actionKey);
+      return;
+    }
+    setMemberProfileLoading(true);
+    try {
+      const { data, error } = await client.rpc("get_class_member_profile", { target_user_id: userId });
+      if (profileRequestRef.current !== requestId) return;
+      const row = (Array.isArray(data) ? data[0] : data) as Partial<CloudMemberProfile> | null;
+      if (error || !row) {
+        setMemberProfileError(error && isMissingProfileFunctionError(error)
+          ? "Профили участников пока недоступны. Попроси администратора обновить базу."
+          : "Не удалось загрузить профиль. Проверь интернет и попробуй ещё раз.");
+        return;
+      }
+      setMemberProfile({
+        user_id: typeof row.user_id === "string" ? row.user_id : userId,
+        display_name: typeof row.display_name === "string" && row.display_name.trim() ? row.display_name.trim() : "Ученик",
+        author_ids: Array.isArray(row.author_ids) ? row.author_ids.filter((id): id is string => typeof id === "string") : [userId],
+        ideas_count: Math.max(0, Math.trunc(Number(row.ideas_count) || 0)),
+        reputation: Math.max(0, Math.trunc(Number(row.reputation) || 0)),
+        card_points: normalizeCardPoints(Number(row.card_points) || 0),
+        weekly_points: Math.max(0, Math.trunc(Number(row.weekly_points) || 0)),
+        is_current_user: Boolean(row.is_current_user),
+      });
+    } catch {
+      if (profileRequestRef.current === requestId) setMemberProfileError("Не удалось загрузить профиль. Проверь интернет и попробуй ещё раз.");
+    } finally {
+      if (profileRequestRef.current === requestId) setMemberProfileLoading(false);
+      unlockAction(actionKey);
+    }
   }
 
   async function saveIdea(event: React.FormEvent<HTMLFormElement>) {
@@ -790,6 +1018,12 @@ export default function Home() {
           } else {
             setIdeas((current) => current.filter((idea) => idea.id !== target.id));
             setVoted((current) => current.filter((ideaId) => ideaId !== target.id));
+            setCommentsByIdea((current) => {
+              const next = { ...current };
+              delete next[target.id];
+              return next;
+            });
+            setOpenCommentsIds((current) => current.filter((ideaId) => ideaId !== target.id));
             setPendingAdminDelete(null);
           }
         }
@@ -807,6 +1041,8 @@ export default function Home() {
             if (!refreshed.error) setIdeas(((refreshed.data ?? []) as CloudIdea[]).map(fromCloudIdea));
             const { data: refreshedLeaderboard, error: leaderboardRefreshError } = await client.rpc("get_class_card_leaderboard");
             if (!leaderboardRefreshError && Array.isArray(refreshedLeaderboard)) setLeaderboard(refreshedLeaderboard as LeaderboardEntry[]);
+            const { data: refreshedWeekly, error: weeklyRefreshError } = await client.rpc("get_class_card_weekly_leaderboard");
+            if (!weeklyRefreshError && Array.isArray(refreshedWeekly)) setWeeklyLeaderboard(refreshedWeekly as LeaderboardEntry[]);
             setPendingAdminDelete(null);
           }
         }
@@ -822,7 +1058,50 @@ export default function Home() {
   function renderIdeaCard(idea: Idea) {
     const pending = idea.status === "На проверке";
     const ownPending = pending && myIdeaIds.has(idea.id);
-    return <article className="idea-row" key={idea.id}><div className="row-copy"><small>{ideaCategoryLabel(idea.category)} · {idea.author}</small><b>{idea.title}</b>{idea.details && <small>{idea.details}</small>}<small className="idea-status">{idea.status}</small></div>{canModerate && pending ? <div className="moderation-actions"><button type="button" onClick={() => { void moderateIdea(idea.id); }}>Одобрить</button><button type="button" onClick={() => requestIdeaDeletion(idea)}>Убрать</button></div> : ownPending ? <div className="moderation-actions"><button type="button" className="danger-button" onClick={() => requestConfirm({ kind: "delete-idea", ideaId: idea.id, label: idea.title })}>Удалить</button></div> : pending ? <span className="idea-pending-note">Голосование откроется после проверки</span> : <button type="button" className={voted.includes(idea.id) ? "vote-button voted" : "vote-button"} disabled={votingIdeaIds.includes(idea.id)} onClick={() => { void toggleVote(idea.id); }}>{votingIdeaIds.includes(idea.id) ? "Сохраняю…" : voted.includes(idea.id) ? "Поддержано" : "Поддержать"} · {idea.votes}</button>}</article>;
+    const approved = !pending;
+    const comments = commentsByIdea[idea.id] ?? [];
+    const commentsOpen = openCommentsIds.includes(idea.id);
+    const draft = commentDrafts[idea.id] ?? "";
+    const ideaCommentError = commentErrors[idea.id] ?? "";
+    return <article className={approved ? "idea-row idea-card" : "idea-row"} key={idea.id}>
+      <div className="idea-card-main">
+        <div className="row-copy">
+          <small>{ideaCategoryLabel(idea.category)} · {approved && idea.authorId ? <button type="button" className="idea-author-link" onClick={() => { void openMemberProfile(idea.authorId!); }}>{idea.author}</button> : idea.author}</small>
+          <b>{idea.title}</b>
+          {idea.details && <small>{idea.details}</small>}
+          <small className="idea-status">{idea.status}</small>
+        </div>
+        {canModerate && pending ? <div className="moderation-actions"><button type="button" onClick={() => { void moderateIdea(idea.id); }}>Одобрить</button><button type="button" onClick={() => requestIdeaDeletion(idea)}>Убрать</button></div> : ownPending ? <div className="moderation-actions"><button type="button" className="danger-button" onClick={() => requestConfirm({ kind: "delete-idea", ideaId: idea.id, label: idea.title })}>Удалить</button></div> : pending ? <span className="idea-pending-note">Голосование откроется после проверки</span> : <button type="button" className={voted.includes(idea.id) ? "vote-button voted" : "vote-button"} disabled={votingIdeaIds.includes(idea.id)} onClick={() => { void toggleVote(idea.id); }}>{votingIdeaIds.includes(idea.id) ? "Сохраняю…" : voted.includes(idea.id) ? "Поддержано" : "Поддержать"} · {idea.votes}</button>}
+      </div>
+      {approved && <div className="idea-comments">
+        <button type="button" className="idea-comments-toggle" aria-expanded={commentsOpen} aria-controls={`idea-comments-${idea.id}`} onClick={() => toggleIdeaComments(idea.id)}>
+          <span>{comments.length ? `Комментарии · ${comments.length}` : "Комментарии"}</span>
+          <span aria-hidden="true">{commentsOpen ? "Скрыть" : "Показать"}</span>
+        </button>
+        {commentsOpen && <div className="idea-comments-panel" id={`idea-comments-${idea.id}`}>
+          {commentsUnavailable ? <>
+            <p className="idea-comments-note">{commentsUnavailable}</p>
+            <button type="button" className="idea-comments-retry" disabled={commentsLoading} onClick={() => { void refreshComments(); }}>{commentsLoading ? "Проверяю…" : "Проверить снова"}</button>
+          </> : <>
+            {commentsLoading && !comments.length ? <p className="idea-comments-note" role="status">Загружаю комментарии…</p> : comments.length ? <ul className="idea-comment-list">
+              {comments.map((comment) => <li className="idea-comment" key={comment.id}>
+                <div className="idea-comment-head">
+                  <button type="button" className="idea-comment-author" onClick={() => { void openMemberProfile(comment.author_id); }}>{comment.author_name}</button>
+                  <small>{formatCommentDate(comment.created_at)}</small>
+                  {(comment.author_id === currentUserId || canModerate) && <button type="button" className="idea-comment-delete" onClick={() => requestConfirm({ kind: "delete-comment", commentId: comment.id, ideaId: idea.id, label: commentDeletePreview(comment.body) })}>Удалить</button>}
+                </div>
+                <p>{comment.body}</p>
+              </li>)}
+            </ul> : <p className="idea-comments-note">Комментариев пока нет. Будь первым.</p>}
+            <form className="idea-comment-form" onSubmit={(event) => { void submitComment(event, idea.id); }}>
+              <textarea aria-label={`Комментарий к идее «${idea.title}»`} maxLength={300} rows={2} value={draft} disabled={commentSubmittingId === idea.id} onChange={(event) => setCommentDrafts((current) => ({ ...current, [idea.id]: event.target.value }))} placeholder="Напиши короткий комментарий…"/>
+              <div className="idea-comment-form-footer"><small>{draft.trim().length}/300</small><button type="submit" disabled={commentSubmittingId === idea.id || !draft.trim()}>{commentSubmittingId === idea.id ? "Отправляю…" : "Отправить"}</button></div>
+              {ideaCommentError && <p className="error-message" role="alert">{ideaCommentError}</p>}
+            </form>
+          </>}
+        </div>}
+      </div>}
+    </article>;
   }
 
   async function submitAuth(event: React.FormEvent<HTMLFormElement>) {
@@ -1090,6 +1369,10 @@ export default function Home() {
       setRecoveryCopied(false);
       return true;
     }
+    if (profileMemberId) {
+      setProfileMemberId(null);
+      return true;
+    }
     if (showAdminPanel) {
       setShowAdminPanel(false);
       return true;
@@ -1127,6 +1410,39 @@ export default function Home() {
       performLogout();
       return;
     }
+    if (confirmAction.kind === "delete-comment") {
+      const { commentId, ideaId } = confirmAction;
+      setConfirmLoading(true);
+      setConfirmError("");
+      try {
+        const client = getSupabaseClient();
+        if (client) {
+          if (!cloudReady) {
+            setConfirmError("Нет подключения к общему хранилищу. Попробуй ещё раз.");
+            return;
+          }
+          const { data, error } = await client.from("class_idea_comments")
+            .delete()
+            .eq("id", commentId)
+            .select("id");
+          if (error || !Array.isArray(data) || !data.length) {
+            setConfirmError("Не удалось удалить комментарий. Возможно, он уже удалён. Обнови приложение и попробуй ещё раз.");
+            return;
+          }
+        }
+        setCommentsByIdea((current) => ({
+          ...current,
+          [ideaId]: (current[ideaId] ?? []).filter((comment) => comment.id !== commentId),
+        }));
+        setConfirmAction(null);
+      } catch {
+        setConfirmError("Не удалось удалить комментарий. Проверь подключение и попробуй ещё раз.");
+      } finally {
+        setConfirmLoading(false);
+        unlockAction("user-confirm");
+      }
+      return;
+    }
     setConfirmLoading(true);
     setConfirmError("");
     const ideaId = confirmAction.ideaId;
@@ -1155,6 +1471,12 @@ export default function Home() {
       }
       setIdeas((current) => current.filter((idea) => idea.id !== ideaId));
       setVoted((current) => current.filter((ideaIdItem) => ideaIdItem !== ideaId));
+      setCommentsByIdea((current) => {
+        const next = { ...current };
+        delete next[ideaId];
+        return next;
+      });
+      setOpenCommentsIds((current) => current.filter((ideaIdItem) => ideaIdItem !== ideaId));
       setConfirmAction(null);
     } catch {
       setConfirmError("Не удалось удалить идею. Проверь подключение и попробуй ещё раз.");
@@ -1185,6 +1507,13 @@ export default function Home() {
     ? Math.max(0, Math.min(100, ((cardPoints - cardRank.minPoints) / (cardRank.nextRank.minPoints - cardRank.minPoints)) * 100))
     : 100;
   const canModerate = isCloudAdmin;
+  const activeLeaderboard = leaderboardPeriod === "week" ? weeklyLeaderboard : leaderboard;
+  const activeLeaderboardError = leaderboardPeriod === "week" ? weeklyLeaderboardError : leaderboardError;
+  const activeLeaderboardLoading = leaderboardPeriod === "week" ? weeklyLeaderboardLoading : leaderboardLoading;
+  const memberProfileIdeas = memberProfile
+    ? ideas.filter((idea) => idea.status === "Одобрено" && idea.authorId && memberProfile.author_ids.includes(idea.authorId))
+    : [];
+  const memberRank = memberProfile ? getCardRank(memberProfile.card_points) : null;
   const activeNavIndex = Math.max(0, navigationItems.findIndex(([key]) => key === section));
   const submittedCurrentQuestion = selectedAnswers[questionIndex];
 
@@ -1326,6 +1655,7 @@ export default function Home() {
 
   useEffect(() => {
     closeModalRef.current = closeTopModal;
+    refreshCommentsRef.current = refreshComments;
   });
 
   function navigateFromBottomBar(nextSection: Section) {
@@ -1667,7 +1997,7 @@ export default function Home() {
             <p>Репутация — сумма голосов на твоих идеях.</p>
           </div>
           <div className="card-rank-card">
-            <div className="card-rank-heading"><div><small>Звание за карточки</small><b>{cardRank.name}</b></div><span>Счёт: {cardPoints}</span></div>
+            <div className="card-rank-heading"><div><small>Звание за карточки</small><b>{cardRank.name}</b></div><div className="rank-heading-actions"><span>Счёт: {cardPoints}</span><button type="button" className="rank-leaderboard-button" aria-label="Открыть таблицу лидеров" title="Таблица лидеров" onClick={() => setShowLeaderboard(true)}><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M8 4h8v5a4 4 0 0 1-8 0V4Z"/><path d="M8 6H5v2a4 4 0 0 0 4 4m7-6h3v2a4 4 0 0 1-4 4M12 13v5m-4 2h8m-6-2h4"/></svg></button></div></div>
           </div>
           <div className="card-rank-card profile-rank-card">
             <div className="card-rank-heading"><div><small>Цель на сегодня</small><b>{Math.min(daily.answered, DAILY_GOAL)} из {DAILY_GOAL} вопросов</b></div><span>{daily.streak > 0 ? `Серия: ${dayCountLabel(daily.streak)}` : "Серия: 0 дней"}</span></div>
@@ -1686,11 +2016,44 @@ export default function Home() {
 
       {showLeaderboard && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowLeaderboard(false); }}><section className="modal leaderboard-modal" aria-labelledby="leaderboard-title" aria-modal="true" role="dialog" data-modal="leaderboard">
         <button type="button" className="modal-close" onClick={() => setShowLeaderboard(false)}>Закрыть</button>
-        <div className="leaderboard-modal-heading"><div><h2 id="leaderboard-title">Лидеры</h2><p>Таблица очков за карточки</p></div><span className="leaderboard-trophy" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M8 4h8v5a4 4 0 0 1-8 0V4Z"/><path d="M8 6H5v2a4 4 0 0 0 4 4m7-6h3v2a4 4 0 0 1-4 4M12 13v5m-4 2h8m-6-2h4"/></svg></span></div>
-        {leaderboardLoading && !leaderboard.length && <p className="leaderboard-empty" role="status">Загружаю результаты…</p>}
-        {leaderboardError && <p className="leaderboard-empty" role="alert">{leaderboardError}</p>}
-        {!leaderboardError && !leaderboardLoading && !leaderboard.length && <p className="leaderboard-empty">{hasSupabaseConfig() ? cloudReady ? "Пока нет результатов. Реши первый вопрос, чтобы попасть в список." : "Подключаем общее хранилище…" : "Общий рейтинг появится после подключения хранилища."}</p>}
-        {leaderboard.length > 0 && <ol className="leaderboard-list">{leaderboard.map((entry) => <li className={entry.is_current_user ? "leaderboard-row current" : "leaderboard-row"} key={`${entry.rank_position}-${entry.display_name}`}><span className="leaderboard-position">{entry.rank_position}</span><b>{entry.display_name}</b><span className="leaderboard-points">{formatPoints(Math.max(0, entry.points))}</span></li>)}</ol>}
+        <div className="leaderboard-modal-heading"><div><h2 id="leaderboard-title">Лидеры</h2><p>{leaderboardPeriod === "week" ? "Очки за последние 7 дней" : "Таблица очков за карточки"}</p></div><span className="leaderboard-trophy" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M8 4h8v5a4 4 0 0 1-8 0V4Z"/><path d="M8 6H5v2a4 4 0 0 0 4 4m7-6h3v2a4 4 0 0 1-4 4M12 13v5m-4 2h8m-6-2h4"/></svg></span></div>
+        <div className="leaderboard-period-tabs" role="tablist" aria-label="Период рейтинга">
+          <button type="button" role="tab" aria-selected={leaderboardPeriod === "all"} className={leaderboardPeriod === "all" ? "leaderboard-period-tab active" : "leaderboard-period-tab"} onClick={() => setLeaderboardPeriod("all")}>За всё время</button>
+          <button type="button" role="tab" aria-selected={leaderboardPeriod === "week"} className={leaderboardPeriod === "week" ? "leaderboard-period-tab active" : "leaderboard-period-tab"} onClick={() => setLeaderboardPeriod("week")}>За 7 дней</button>
+        </div>
+        {activeLeaderboardLoading && !activeLeaderboard.length && <p className="leaderboard-empty" role="status">Загружаю результаты…</p>}
+        {activeLeaderboardError && <p className="leaderboard-empty" role="alert">{activeLeaderboardError}</p>}
+        {!activeLeaderboardError && !activeLeaderboardLoading && !activeLeaderboard.length && <p className="leaderboard-empty">{hasSupabaseConfig() ? cloudReady ? leaderboardPeriod === "week" ? "За последние 7 дней результатов пока нет. Реши вопрос, чтобы попасть в список." : "Пока нет результатов. Реши первый вопрос, чтобы попасть в список." : "Подключаем общее хранилище…" : "Общий рейтинг появится после подключения хранилища."}</p>}
+        {activeLeaderboard.length > 0 && <ol className="leaderboard-list">{activeLeaderboard.map((entry) => {
+          const rowClass = entry.is_current_user ? "leaderboard-row current" : "leaderboard-row";
+          const rowKey = `${entry.rank_position}-${entry.display_name}-${entry.user_id ?? "none"}`;
+          const rowContent = <><span className="leaderboard-position">{entry.rank_position}</span><b>{entry.display_name}</b><span className="leaderboard-points">{formatPoints(Math.max(0, entry.points))}</span></>;
+          return <li className={rowClass} key={rowKey}>{entry.user_id ? <button type="button" className="leaderboard-entry" aria-label={`Открыть профиль: ${entry.display_name}`} onClick={() => { if (entry.user_id) void openMemberProfile(entry.user_id); }}>{rowContent}</button> : <div className="leaderboard-entry">{rowContent}</div>}</li>;
+        })}</ol>}
+        {activeLeaderboard.length > 0 && <p className="leaderboard-hint">Нажми на ученика, чтобы открыть его профиль.</p>}
+      </section></div>}
+
+      {profileMemberId && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setProfileMemberId(null); }}><section className="modal member-profile-modal" aria-labelledby="member-profile-title" aria-modal="true" role="dialog" data-modal="member-profile">
+        <button type="button" className="modal-close" onClick={() => setProfileMemberId(null)}>Закрыть</button>
+        {memberProfileLoading && <><h2 id="member-profile-title">Профиль ученика</h2><p className="leaderboard-empty" role="status">Загружаю профиль…</p></>}
+        {!memberProfileLoading && memberProfileError && <><h2 id="member-profile-title">Профиль ученика</h2><p className="leaderboard-empty" role="alert">{memberProfileError}</p></>}
+        {!memberProfileLoading && !memberProfileError && memberProfile && memberRank && <>
+          <div className="member-profile-head">
+            <span className="profile-avatar">{memberProfile.display_name.trim()[0]?.toUpperCase() || "У"}</span>
+            <div><h2 id="member-profile-title">{memberProfile.display_name}</h2><small>{memberProfile.is_current_user ? "Это ты · твой профиль" : "Профиль ученика"}</small></div>
+          </div>
+          <div className="profile-stats member-profile-stats">
+            <div><b>{memberProfile.card_points}</b><small>баллы за карточки</small></div>
+            <div><b>{memberProfile.weekly_points}</b><small>за 7 дней</small></div>
+            <div><b>{memberProfile.ideas_count}</b><small>{pluralRu(memberProfile.ideas_count, "идея", "идеи", "идей")}</small></div>
+            <div><b>{memberProfile.reputation}</b><small>репутация</small></div>
+          </div>
+          <p className="member-profile-rank">Звание: <b>{memberRank.name}</b>{memberRank.nextRank ? ` · до «${memberRank.nextRank.name}» ${formatPoints(Math.max(0, memberRank.nextRank.minPoints - memberProfile.card_points))}` : " · максимальное звание"}</p>
+          <div className="member-profile-ideas">
+            <h3>Одобренные идеи</h3>
+            {memberProfileIdeas.length ? <ul className="member-idea-list">{memberProfileIdeas.map((idea) => <li key={idea.id}><b>{idea.title}</b><small>{idea.votes} {pluralRu(idea.votes, "голос", "голоса", "голосов")}</small></li>)}</ul> : <p className="leaderboard-empty">Одобренных идей пока нет.</p>}
+          </div>
+        </>}
       </section></div>}
 
       {showForm && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !ideaSubmitting) setShowForm(false); }}><form className="modal" onSubmit={saveIdea} role="dialog" aria-modal="true" aria-labelledby="idea-form-title" data-modal="idea"><button type="button" className="modal-close" disabled={ideaSubmitting} onClick={() => setShowForm(false)}>Закрыть</button><h2 id="idea-form-title">Новая идея для 15 минут</h2><label>Название<input required maxLength={70} disabled={ideaSubmitting} data-autofocus value={ideaTitle} onChange={(event) => setIdeaTitle(event.target.value)} placeholder="Например, викторина по математике"/></label><label>Описание<textarea maxLength={500} disabled={ideaSubmitting} value={ideaDetails} onChange={(event) => setIdeaDetails(event.target.value)} placeholder="Коротко опиши идею"/></label><p className="modal-note">Идея появится после проверки администратором.</p><button className="primary-button" type="submit" disabled={ideaSubmitting}>{ideaSubmitting ? "Отправляю…" : "Отправить"}</button></form></div>}
@@ -1734,12 +2097,12 @@ export default function Home() {
 
       {confirmAction && <div className="modal-backdrop confirm-layer" onMouseDown={(event) => { if (event.target === event.currentTarget && !confirmLoading) { setConfirmAction(null); setConfirmError(""); } }}><section className="modal confirm-modal" role="dialog" aria-modal="true" aria-labelledby="user-confirm-title" data-modal="user-confirm">
         <button type="button" className="modal-close" disabled={confirmLoading} onClick={() => { setConfirmAction(null); setConfirmError(""); }}>{confirmAction.kind === "quiz" ? "Остаться" : "Отмена"}</button>
-        {confirmAction.kind === "delete-idea" && <span className="delete-mark">!</span>}
-        <h2 id="user-confirm-title">{confirmAction.kind === "quiz" ? "Выйти из тренировки?" : confirmAction.kind === "logout" ? "Выйти из аккаунта?" : "Удалить идею?"}</h2>
-        {confirmAction.kind === "delete-idea" && <p><b>{confirmAction.label}</b></p>}
-        <p>{confirmAction.kind === "quiz" ? "Текущая тренировка закроется, а её результаты не будут показаны. Уже начисленные баллы останутся." : confirmAction.kind === "logout" ? "На этом устройстве придётся снова войти по логину и паролю." : "Идея удалится без возможности восстановления."}</p>
+        {confirmAction.kind === "delete-idea" || confirmAction.kind === "delete-comment" ? <span className="delete-mark">!</span> : null}
+        <h2 id="user-confirm-title">{confirmAction.kind === "quiz" ? "Выйти из тренировки?" : confirmAction.kind === "logout" ? "Выйти из аккаунта?" : confirmAction.kind === "delete-comment" ? "Удалить комментарий?" : "Удалить идею?"}</h2>
+        {confirmAction.kind === "delete-idea" || confirmAction.kind === "delete-comment" ? <p><b>{confirmAction.label}</b></p> : null}
+        <p>{confirmAction.kind === "quiz" ? "Текущая тренировка закроется, а её результаты не будут показаны. Уже начисленные баллы останутся." : confirmAction.kind === "logout" ? "На этом устройстве придётся снова войти по логину и паролю." : confirmAction.kind === "delete-comment" ? "Комментарий удалится без возможности восстановления." : "Идея удалится без возможности восстановления."}</p>
         {confirmError && <p className="admin-error" role="alert">{confirmError}</p>}
-        <button className={confirmAction.kind === "delete-idea" ? "danger-confirm-button" : "primary-button"} type="button" disabled={confirmLoading} onClick={() => { void confirmUserAction(); }}>{confirmLoading ? "Удаляю…" : confirmAction.kind === "quiz" ? "К наборам" : confirmAction.kind === "logout" ? "Выйти" : "Удалить"}</button>
+        <button className={confirmAction.kind === "delete-idea" || confirmAction.kind === "delete-comment" ? "danger-confirm-button" : "primary-button"} type="button" disabled={confirmLoading} onClick={() => { void confirmUserAction(); }}>{confirmLoading ? "Удаляю…" : confirmAction.kind === "quiz" ? "К наборам" : confirmAction.kind === "logout" ? "Выйти" : "Удалить"}</button>
       </section></div>}
 
       {recoveryModal}
