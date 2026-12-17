@@ -4,22 +4,29 @@ import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import { getSupabaseClient, hasSupabaseConfig } from "@/lib/supabase";
 
-type Section = "home" | "cards" | "activities" | "ideas" | "profile";
+type Section = "home" | "cards" | "activities" | "profile";
 type Idea = { id: string; title: string; details: string; category: string; votes: number; status: string; author: string; authorId?: string };
 type StoredIdea = Omit<Idea, "id"> & { id?: string };
 type CloudIdea = { id: string; title: string; details: string; category: string; votes: number; status: "pending" | "approved"; author_name: string; author_id: string };
 type CloudMember = { user_id: string; display_name: string; created_at: string; post_count: number };
-type AdminTab = "posts" | "accounts";
-type PendingAdminDelete = { kind: "post" | "account"; id: string; label: string };
+type AdminTab = "ideas" | "accounts";
+type PendingAdminDelete = { kind: "idea" | "account"; id: string; label: string };
 type Flashcard = { id: string; prompt: string; options: string[]; explanation: string; topic: string };
 type CardDeck = { subject: string; title: string; count: number; cards: Flashcard[] };
 type CardRank = { name: string; minPoints: number; nextRank: { name: string; minPoints: number } | null };
 type SubmittedAnswer = { optionIndex: number; correctOptionIndex: number; delta: number; totalAfter: number; alreadyAnswered: boolean };
+type WrongAnswerReview = { question: Flashcard; selectedOptionIndex: number; correctOptionIndex: number };
 type CardQuestionRow = { question_id: string; prompt: string; options: string[]; explanation: string; topic: string };
 type LeaderboardEntry = { rank_position: number; display_name: string; points: number; is_current_user: boolean };
-type IconName = "home" | "cards" | "activities" | "ideas" | "profile" | "settings";
+type IconName = "home" | "cards" | "activities" | "profile" | "settings";
 type AuthMode = "login" | "register" | "recover";
 type LocalAccount = { login: string; passwordSalt: string; passwordHash: string; recoverySalt: string; recoveryHash: string };
+type DailyProgress = { date: string; answered: number; streak: number; lastGoalDate: string };
+type UserConfirmAction = { kind: "quiz" } | { kind: "logout" } | { kind: "delete-idea"; ideaId: string; label: string };
+type ModalName = "confirm" | "user-confirm" | "recovery" | "admin" | "idea" | "session" | "settings" | "leaderboard";
+type PortalWindow = Window & { __classPortalHandleBack?: () => boolean };
+
+const DAILY_GOAL = 10;
 
 const publicBasePath = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
 const publicAsset = (path: string) => `${publicBasePath}${path}`;
@@ -31,7 +38,54 @@ const cardRanks = [
   { name: "Мастер", minPoints: 100 },
   { name: "Легенда", minPoints: 200 },
 ];
-const navigationItems: [Section, string][] = [["home", "Главная"], ["cards", "Карточки"], ["activities", "15 минут"], ["ideas", "Идеи"], ["profile", "Профиль"]];
+const navigationItems: [Section, string][] = [["home", "Главная"], ["cards", "Карточки"], ["activities", "15 минут"], ["profile", "Профиль"]];
+
+function pluralRu(count: number, one: string, few: string, many: string) {
+  const absolute = Math.abs(count);
+  const lastTwo = absolute % 100;
+  const last = absolute % 10;
+  if (lastTwo >= 11 && lastTwo <= 14) return many;
+  if (last === 1) return one;
+  if (last >= 2 && last <= 4) return few;
+  return many;
+}
+
+function formatPoints(points: number) {
+  return `${points} ${pluralRu(points, "балл", "балла", "баллов")}`;
+}
+
+function ideaCountLabel(count: number) {
+  return `${count} ${pluralRu(count, "идея", "идеи", "идей")}`;
+}
+
+function dayCountLabel(count: number) {
+  return `${count} ${pluralRu(count, "день", "дня", "дней")}`;
+}
+
+function ideaCategoryLabel(category: string) {
+  return category.trim().toLocaleLowerCase("ru-RU").replace(/[ё]/g, "е") === "15 минутка" ? "15 минут" : category;
+}
+
+function todayKey() {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+}
+
+function dateKeyToDayNumber(dateKey: string) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateKey);
+  if (!match) return null;
+  return Math.floor(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])) / 86_400_000);
+}
+
+function dayGap(earlier: string, later: string) {
+  const earlierDay = dateKeyToDayNumber(earlier);
+  const laterDay = dateKeyToDayNumber(later);
+  return earlierDay === null || laterDay === null ? Number.NaN : laterDay - earlierDay;
+}
+
+function initialDailyProgress(): DailyProgress {
+  return { date: todayKey(), answered: 0, streak: 0, lastGoalDate: "" };
+}
 
 function getCardRank(points: number): CardRank {
   let levelIndex = 0;
@@ -42,14 +96,6 @@ function getCardRank(points: number): CardRank {
   const current = cardRanks[levelIndex];
   const next = cardRanks[levelIndex + 1] ?? null;
   return { name: current.name, minPoints: current.minPoints, nextRank: next };
-}
-
-function formatPoints(points: number) {
-  const absolute = Math.abs(points);
-  const lastTwo = absolute % 100;
-  const last = absolute % 10;
-  const word = lastTwo >= 11 && lastTwo <= 14 ? "баллов" : last === 1 ? "балл" : last >= 2 && last <= 4 ? "балла" : "баллов";
-  return `${points} ${word}`;
 }
 
 function randomHex(byteCount: number) {
@@ -125,12 +171,7 @@ function shuffleCards(cards: Flashcard[]) {
 }
 
 function questionCountLabel(count: number) {
-  const lastTwo = count % 100;
-  const last = count % 10;
-  if (lastTwo >= 11 && lastTwo <= 14) return String(count) + " вопросов";
-  if (last === 1) return String(count) + " вопрос";
-  if (last >= 2 && last <= 4) return String(count) + " вопроса";
-  return String(count) + " вопросов";
+  return `${count} ${pluralRu(count, "вопрос", "вопроса", "вопросов")}`;
 }
 
 function getSessionLengthOptions(remaining: number) {
@@ -159,7 +200,6 @@ function Icon({ name }: { name: IconName }) {
     home: <><path d="m3 10 9-7 9 7"/><path d="M5 9v11h14V9M9 20v-6h6v6"/></>,
     cards: <><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/></>,
     activities: <><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></>,
-    ideas: <><path d="M12 3v18M3 12h18"/><path d="m5.6 5.6 12.8 12.8M18.4 5.6 5.6 18.4"/></>,
     profile: <><circle cx="12" cy="8" r="3.5"/><path d="M4 20c.7-3.7 3.7-5.5 8-5.5s7.3 1.8 8 5.5"/></>,
     settings: <><circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="8.5"/><path d="M12 1.5v2M12 20.5v2M1.5 12h2M20.5 12h2M4.57 4.57l1.42 1.42M18.01 18.01l1.42 1.42M4.57 19.43l1.42-1.42M18.01 5.99l1.42-1.42"/></>,
   };
@@ -179,7 +219,7 @@ export default function Home() {
   const [showSettings, setShowSettings] = useState(false);
   const [showLeaderboard, setShowLeaderboard] = useState(false);
   const [showAdminPanel, setShowAdminPanel] = useState(false);
-  const [adminTab, setAdminTab] = useState<AdminTab>("posts");
+  const [adminTab, setAdminTab] = useState<AdminTab>("ideas");
   const [ideaSubmitting, setIdeaSubmitting] = useState(false);
   const [authSubmitting, setAuthSubmitting] = useState(false);
   const [votingIdeaIds, setVotingIdeaIds] = useState<string[]>([]);
@@ -188,6 +228,9 @@ export default function Home() {
   const [adminError, setAdminError] = useState("");
   const [pendingAdminDelete, setPendingAdminDelete] = useState<PendingAdminDelete | null>(null);
   const [adminActionLoading, setAdminActionLoading] = useState(false);
+  const [confirmAction, setConfirmAction] = useState<UserConfirmAction | null>(null);
+  const [confirmLoading, setConfirmLoading] = useState(false);
+  const [confirmError, setConfirmError] = useState("");
   const [ideaTitle, setIdeaTitle] = useState("");
   const [ideaDetails, setIdeaDetails] = useState("");
   const [ideas, setIdeas] = useState<Idea[]>([]);
@@ -195,6 +238,7 @@ export default function Home() {
   const [decks, setDecks] = useState<CardDeck[]>(deckCatalog.map((deck) => ({ ...deck, cards: [] })));
   const [cardBankLoaded, setCardBankLoaded] = useState(false);
   const [cardBankError, setCardBankError] = useState("");
+  const [sessionError, setSessionError] = useState("");
   const [cardAnswerError, setCardAnswerError] = useState("");
   const [answerSubmitting, setAnswerSubmitting] = useState(false);
   const [activeDeck, setActiveDeck] = useState<number | null>(null);
@@ -210,8 +254,9 @@ export default function Home() {
   const [sessionIncorrect, setSessionIncorrect] = useState(0);
   const [sessionSkippedQuestions, setSessionSkippedQuestions] = useState(0);
   const [sessionPointsDelta, setSessionPointsDelta] = useState(0);
-  const [sessionWrongQuestions, setSessionWrongQuestions] = useState<Flashcard[]>([]);
+  const [sessionWrongQuestions, setSessionWrongQuestions] = useState<WrongAnswerReview[]>([]);
   const [cardPoints, setCardPoints] = useState(0);
+  const [daily, setDaily] = useState<DailyProgress>(() => ({ date: "", answered: 0, streak: 0, lastGoalDate: "" }));
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
   const [leaderboardError, setLeaderboardError] = useState("");
   const [leaderboardLoading, setLeaderboardLoading] = useState(false);
@@ -222,6 +267,10 @@ export default function Home() {
   const lockedActionsRef = useRef(new Set<string>());
   const scoredQuestionIndexes = useRef(new Set<number>());
   const cardPointsRef = useRef(0);
+  const closeModalRef = useRef<() => boolean>(() => false);
+  const modalTriggerRef = useRef<HTMLElement | null>(null);
+  const modalIsOpenRef = useRef(false);
+  const modalLastFocusRef = useRef<Partial<Record<ModalName, HTMLElement>>>({});
   const [theme, setTheme] = useState<"light" | "dark">("light");
   const [authReady, setAuthReady] = useState(false);
   const [account, setAccount] = useState<LocalAccount | null>(null);
@@ -234,6 +283,8 @@ export default function Home() {
   const [authError, setAuthError] = useState("");
   const [authNotice, setAuthNotice] = useState("");
   const [recoveryCodeToShow, setRecoveryCodeToShow] = useState("");
+  const [recoveryCopied, setRecoveryCopied] = useState(false);
+  const topModal: ModalName | null = pendingAdminDelete ? "confirm" : confirmAction ? "user-confirm" : recoveryCodeToShow ? "recovery" : showAdminPanel ? "admin" : showForm ? "idea" : pendingDeckIndex !== null ? "session" : showSettings ? "settings" : showLeaderboard ? "leaderboard" : null;
 
   useEffect(() => {
     const storedNick = localStorage.getItem("class6b-nickname");
@@ -274,6 +325,31 @@ export default function Home() {
     setAuthReady(true);
     const savedTheme = localStorage.getItem("class6b-theme");
     if (savedTheme === "light" || savedTheme === "dark") setTheme(savedTheme);
+    const today = todayKey();
+    let restoredDaily = initialDailyProgress();
+    try {
+      const rawDaily = localStorage.getItem("class6b-daily-v1");
+      if (rawDaily) {
+        const parsed = JSON.parse(rawDaily) as Partial<DailyProgress>;
+        if (parsed && typeof parsed === "object") {
+          const lastGoalDate = typeof parsed.lastGoalDate === "string" ? parsed.lastGoalDate : "";
+          const storedStreak = Number(parsed.streak);
+          let streak = Number.isFinite(storedStreak) ? Math.max(0, Math.trunc(storedStreak)) : 0;
+          if (lastGoalDate && dayGap(lastGoalDate, today) > 1) streak = 0;
+          const storedAnswered = Number(parsed.answered);
+          restoredDaily = {
+            date: typeof parsed.date === "string" ? parsed.date : today,
+            answered: Number.isFinite(storedAnswered) ? Math.max(0, Math.trunc(storedAnswered)) : 0,
+            streak,
+            lastGoalDate,
+          };
+          if (restoredDaily.date !== today) restoredDaily = { ...restoredDaily, date: today, answered: 0 };
+        }
+      }
+    } catch {
+      localStorage.removeItem("class6b-daily-v1");
+    }
+    setDaily(restoredDaily);
   }, []);
 
   useEffect(() => {
@@ -284,6 +360,7 @@ export default function Home() {
   useEffect(() => { if (authReady) localStorage.setItem("class6b-ideas-v2", JSON.stringify(ideas)); }, [authReady, ideas]);
   useEffect(() => { if (authReady) localStorage.setItem("class6b-votes-v2", JSON.stringify(voted)); }, [authReady, voted]);
   useEffect(() => { if (authReady) localStorage.setItem("class6b-card-points-v1", String(cardPoints)); }, [authReady, cardPoints]);
+  useEffect(() => { if (authReady) localStorage.setItem("class6b-daily-v1", JSON.stringify(daily)); }, [authReady, daily]);
   useEffect(() => {
     const client = getSupabaseClient();
     if (!authReady || !isAuthenticated || !cloudReady || !showLeaderboard || !client) return;
@@ -294,7 +371,7 @@ export default function Home() {
       const { data, error } = await client.rpc("get_class_card_leaderboard");
       if (cancelled) return;
       if (error) {
-        setLeaderboardError("Список лидеров пока недоступен. Запусти SQL-настройку рейтинга.");
+        setLeaderboardError("Список лидеров пока недоступен. Попробуй позже или попроси администратора обновить приложение.");
         setLeaderboard([]);
       } else {
         setLeaderboardError("");
@@ -312,6 +389,8 @@ export default function Home() {
     if (!authReady) return;
     document.documentElement.dataset.theme = theme;
     localStorage.setItem("class6b-theme", theme);
+    const themeColor = document.querySelector('meta[name="theme-color"]');
+    if (themeColor) themeColor.setAttribute("content", theme === "dark" ? "#17151e" : "#f5f4fa");
   }, [authReady, theme]);
 
   useEffect(() => {
@@ -333,7 +412,7 @@ export default function Home() {
         : Promise.resolve();
       await Promise.race([eventCleanup, new Promise<void>((resolve) => setTimeout(resolve, 1200))]);
       try { await client.auth.signOut({ scope: "local" }); } catch { /* Clear this device even if Supabase is unreachable. */ }
-      ["class6b-account-v1", "class6b-session-v1", "class6b-nickname", "class6b-cloud-user-v1", "class6b-ideas-v2", "class6b-votes-v2", "class6b-card-points-v1"].forEach((key) => localStorage.removeItem(key));
+      ["class6b-account-v1", "class6b-session-v1", "class6b-nickname", "class6b-cloud-user-v1", "class6b-ideas-v2", "class6b-votes-v2", "class6b-card-points-v1", "class6b-daily-v1"].forEach((key) => localStorage.removeItem(key));
       localIdeasRef.current = [];
       setAccount(null);
       setNickname("");
@@ -342,6 +421,7 @@ export default function Home() {
       setVoted([]);
       cardPointsRef.current = 0;
       setCardPoints(0);
+      setDaily(initialDailyProgress());
       setIsAuthenticated(false);
       setIsCloudAdmin(false);
       setCloudReady(false);
@@ -350,7 +430,7 @@ export default function Home() {
       setAuthMode("register");
       setAuthLogin("");
       setAuthPassword("");
-      setAuthNotice("Аккаунт удалён. Ник и вход на этом устройстве очищены — можно зарегистрироваться заново.");
+      setAuthNotice("Аккаунт удалён. Логин и вход на этом устройстве очищены — можно зарегистрироваться заново.");
       setSection("home");
       setShowSettings(false);
       setShowAdminPanel(false);
@@ -360,7 +440,7 @@ export default function Home() {
     const showCloudError = () => {
       if (!cancelled) {
         setCloudReady(false);
-        setCloudError("Не удалось подключить общее хранилище. Проверь настройки Supabase и интернет.");
+        setCloudError("Не удалось подключиться к общему хранилищу. Проверь интернет и попробуй ещё раз.");
       }
     };
     const refreshIdeas = async () => {
@@ -425,14 +505,15 @@ export default function Home() {
         const { data: updatedUser, error: nicknameError } = await client.auth.updateUser({
           data: { class_nickname: cloudNickname || null },
         });
-        if (nicknameError) setCloudError("Не удалось обновить ник в общем профиле. Проверь интернет и зайди ещё раз.");
+        if (nicknameError) setCloudError("Не удалось обновить логин в общем профиле. Проверь интернет и зайди ещё раз.");
         else if (updatedUser.user) user = updatedUser.user;
       }
 
-      let { data: remoteRows, error: ideasError } = await client.from("class_ideas")
+      const { data: initialRemoteRows, error: ideasError } = await client.from("class_ideas")
         .select("id,title,details,category,author_name,status,votes,author_id")
         .order("created_at", { ascending: false });
       if (ideasError) { showCloudError(); return; }
+      let remoteRows = initialRemoteRows;
 
       const remoteIds = new Set(((remoteRows ?? []) as CloudIdea[]).map((idea) => idea.id));
       const oldLocalIdeas = localIdeasRef.current.filter((idea) => !remoteIds.has(idea.id));
@@ -472,12 +553,13 @@ export default function Home() {
       setIsCloudAdmin(Boolean(adminResult));
       setCloudReady(true);
       setCardBankError("");
+      setSessionError("");
       void Promise.all(deckCatalog.map((deck) => client.rpc("get_class_card_questions", { target_subject: deck.subject })))
         .then((results) => {
           if (cancelled) return;
           const failed = results.some((result) => result.error);
           if (failed) {
-            setCardBankError("Карточки не загрузились. Запусти миграцию card_bank_and_server_scoring в Supabase.");
+            setCardBankError("Карточки не загрузились. Попробуй позже или попроси администратора обновить приложение.");
             return;
           }
           setDecks(deckCatalog.map((deck, index) => ({
@@ -487,7 +569,7 @@ export default function Home() {
           setCardBankLoaded(true);
           setCardBankError("");
         })
-        .catch(() => { if (!cancelled) setCardBankError("Не удалось загрузить карточки. Проверь соединение и SQL-настройку."); });
+        .catch(() => { if (!cancelled) setCardBankError("Не удалось загрузить карточки. Проверь интернет и попробуй ещё раз."); });
       void client.rpc("get_class_card_points").then(({ data, error }) => {
         if (cancelled || error) return;
         const points = Number(data);
@@ -531,7 +613,6 @@ export default function Home() {
     home: "Что сегодня?",
     cards: "Карточки",
     activities: "15 минут",
-    ideas: "Предложения",
     profile: "Мой профиль",
   };
 
@@ -551,6 +632,7 @@ export default function Home() {
     if (!lockAction("submit-idea")) return;
     setIdeaSubmitting(true);
     try {
+      // The database stores the legacy category name; the interface always shows it as «15 минут».
       const idea: Idea = { id: randomUuid(), title: ideaTitle.trim(), details: ideaDetails.trim(), category: "15 минутка", votes: 0, status: "На проверке", author: (nickname || "Пользователь").slice(0, 20) };
       const client = getSupabaseClient();
       if (client) {
@@ -627,7 +709,7 @@ export default function Home() {
     try {
       const client = getSupabaseClient();
       if (client) {
-        if (!isCloudAdmin) { setCloudError("Для модерации этому устройству нужно назначить права администратора в Supabase."); return; }
+        if (!isCloudAdmin) { setCloudError("Для модерации нужны права администратора."); return; }
         const { error } = await client.from("class_ideas").update({ status: "approved" }).eq("id", ideaId);
         if (error) { setCloudError("Не удалось одобрить идею. Проверь права администратора."); return; }
       }
@@ -651,7 +733,7 @@ export default function Home() {
     try {
       const { data, error } = await client.rpc("admin_list_class_members");
       if (error) {
-        setAdminError("Не удалось загрузить аккаунты. Проверь, что SQL‑настройка админки применена в Supabase.");
+        setAdminError("Не удалось загрузить аккаунты. Попробуй ещё раз позже.");
       } else {
         setMembers((data ?? []) as CloudMember[]);
       }
@@ -665,15 +747,15 @@ export default function Home() {
 
   function openAdminPanel() {
     if (!isCloudAdmin) return;
-    setAdminTab("posts");
+    setAdminTab("ideas");
     setAdminError("");
     setShowSettings(false);
     setShowAdminPanel(true);
   }
 
-  function requestPostDeletion(idea: Idea) {
+  function requestIdeaDeletion(idea: Idea) {
     setAdminError("");
-    setPendingAdminDelete({ kind: "post", id: idea.id, label: idea.title });
+    setPendingAdminDelete({ kind: "idea", id: idea.id, label: idea.title });
   }
 
   function requestAccountDeletion(member: CloudMember) {
@@ -687,14 +769,14 @@ export default function Home() {
     setAdminError("");
     const target = pendingAdminDelete;
     try {
-      if (target.kind === "post") {
+      if (target.kind === "idea") {
         const client = getSupabaseClient();
         if (!client) {
-          setAdminError("Хранилище не подключено. Пост не удалён.");
+          setAdminError("Хранилище не подключено. Идея не удалена.");
         } else {
           const { error } = await client.from("class_ideas").delete().eq("id", target.id);
           if (error) {
-            setAdminError("Не удалось удалить пост. Проверь права администратора.");
+            setAdminError("Не удалось удалить идею. Проверь права администратора.");
           } else {
             setIdeas((current) => current.filter((idea) => idea.id !== target.id));
             setVoted((current) => current.filter((ideaId) => ideaId !== target.id));
@@ -708,7 +790,7 @@ export default function Home() {
         } else {
           const { data, error } = await client.rpc("admin_delete_class_member", { target_user_id: target.id });
           if (error || data !== true) {
-            setAdminError("Не удалось удалить аккаунт. Возможно, это администратор или SQL‑настройка ещё не применена.");
+            setAdminError("Не удалось удалить аккаунт. Возможно, это администратор. Попробуй ещё раз позже.");
           } else {
             setMembers((current) => current.filter((member) => member.user_id !== target.id));
             const refreshed = await client.from("class_ideas").select("id,title,details,category,author_name,status,votes,author_id").order("created_at", { ascending: false });
@@ -729,7 +811,8 @@ export default function Home() {
 
   function renderIdeaCard(idea: Idea) {
     const pending = idea.status === "На проверке";
-    return <article className="idea-row" key={idea.id}><div className="row-copy"><small>{idea.category} · {idea.author}</small><b>{idea.title}</b>{idea.details && <small>{idea.details}</small>}<small className="idea-status">{idea.status}</small></div>{canModerate && pending ? <div className="moderation-actions"><button onClick={() => { void moderateIdea(idea.id); }}>Одобрить</button><button onClick={() => requestPostDeletion(idea)}>Убрать</button></div> : pending ? <span className="idea-pending-note">Голосование откроется после проверки</span> : <button className={voted.includes(idea.id) ? "vote-button voted" : "vote-button"} disabled={votingIdeaIds.includes(idea.id)} onClick={() => { void toggleVote(idea.id); }}>{votingIdeaIds.includes(idea.id) ? "Сохраняю…" : voted.includes(idea.id) ? "Поддержано" : "Поддержать"} · {idea.votes}</button>}</article>;
+    const ownPending = pending && myIdeaIds.has(idea.id);
+    return <article className="idea-row" key={idea.id}><div className="row-copy"><small>{ideaCategoryLabel(idea.category)} · {idea.author}</small><b>{idea.title}</b>{idea.details && <small>{idea.details}</small>}<small className="idea-status">{idea.status}</small></div>{canModerate && pending ? <div className="moderation-actions"><button type="button" onClick={() => { void moderateIdea(idea.id); }}>Одобрить</button><button type="button" onClick={() => requestIdeaDeletion(idea)}>Убрать</button></div> : ownPending ? <div className="moderation-actions"><button type="button" className="danger-button" onClick={() => requestConfirm({ kind: "delete-idea", ideaId: idea.id, label: idea.title })}>Удалить</button></div> : pending ? <span className="idea-pending-note">Голосование откроется после проверки</span> : <button type="button" className={voted.includes(idea.id) ? "vote-button voted" : "vote-button"} disabled={votingIdeaIds.includes(idea.id)} onClick={() => { void toggleVote(idea.id); }}>{votingIdeaIds.includes(idea.id) ? "Сохраняю…" : voted.includes(idea.id) ? "Поддержано" : "Поддержать"} · {idea.votes}</button>}</article>;
   }
 
   async function submitAuth(event: React.FormEvent<HTMLFormElement>) {
@@ -770,7 +853,7 @@ export default function Home() {
         if (hasSupabaseConfig()) {
           let client;
           try { client = await getPortalAuthClient(); }
-          catch { setAuthError("Не удалось подключиться. Проверь интернет и SQL-настройку входа в Supabase."); return; }
+          catch { setAuthError("Не удалось подключиться. Проверь интернет и попробуй ещё раз."); return; }
           if (!client) { setAuthError("Не получилось подключиться к хранилищу."); return; }
           const { data, error } = await client.rpc("register_portal_account", {
             target_login: newAccount.login,
@@ -779,8 +862,8 @@ export default function Home() {
             target_recovery_salt: newAccount.recoverySalt,
             target_recovery_hash: newAccount.recoveryHash,
           });
-          if (error) { setAuthError("Не удалось создать аккаунт. Проверь SQL-настройку авторизации в Supabase."); return; }
-          if (data !== true) { setAuthError("Этот ник уже занят. Попробуй войти или выбери другой."); return; }
+          if (error) { setAuthError("Не удалось создать аккаунт. Попробуй ещё раз позже."); return; }
+          if (data !== true) { setAuthError("Этот логин уже занят. Попробуй войти или выбери другой."); return; }
         }
         localStorage.setItem("class6b-account-v1", JSON.stringify(newAccount));
         localStorage.setItem("class6b-session-v1", newAccount.login);
@@ -789,6 +872,7 @@ export default function Home() {
         setNickname(cleanLogin);
         setIsAuthenticated(true);
         setAuthPassword("");
+        setRecoveryCopied(false);
         setRecoveryCodeToShow(recoveryCode);
         return;
       }
@@ -821,7 +905,7 @@ export default function Home() {
             if (error) throw error;
             if (data !== true) { setAuthError("Логин или код восстановления не подошёл."); return; }
           } catch {
-            setAuthError("Не удалось восстановить пароль. Проверь подключение и SQL-настройку Supabase.");
+            setAuthError("Не удалось восстановить пароль. Проверь подключение и попробуй ещё раз.");
             return;
           }
         } else {
@@ -844,6 +928,7 @@ export default function Home() {
         setRecoveryInput("");
         setNewPassword("");
         setAuthNotice("Пароль обновлён. Сохрани новый код восстановления.");
+        setRecoveryCopied(false);
         setRecoveryCodeToShow(nextRecoveryCode);
         return;
       }
@@ -897,7 +982,7 @@ export default function Home() {
               return;
             }
           }
-          setAuthError("Не удалось связаться с Supabase. Попробуй ещё раз при подключении к интернету.");
+          setAuthError("Не удалось подключиться. Проверь интернет и попробуй ещё раз.");
           return;
         }
       }
@@ -914,13 +999,159 @@ export default function Home() {
     }
   }
 
-  function logout() {
+  function performLogout() {
     localStorage.removeItem("class6b-session-v1");
     setAuthMode("login");
     setAuthLogin(account?.login ?? "");
     setAuthPassword("");
     setShowSettings(false);
     setIsAuthenticated(false);
+  }
+
+  function requestLogout() {
+    setConfirmError("");
+    setConfirmAction({ kind: "logout" });
+  }
+
+  function requestConfirm(action: UserConfirmAction) {
+    setConfirmError("");
+    setConfirmAction(action);
+  }
+
+  async function copyRecoveryCode() {
+    if (!recoveryCodeToShow) return;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(recoveryCodeToShow);
+      } else {
+        throw new Error("Clipboard API unavailable");
+      }
+    } catch {
+      const helper = document.createElement("textarea");
+      helper.value = recoveryCodeToShow;
+      helper.setAttribute("readonly", "");
+      helper.style.position = "fixed";
+      helper.style.opacity = "0";
+      document.body.appendChild(helper);
+      helper.select();
+      try { document.execCommand("copy"); } catch { /* The code stays visible if copying is blocked. */ }
+      document.body.removeChild(helper);
+    }
+    setRecoveryCopied(true);
+  }
+
+  function recordDailyAnswer() {
+    const today = todayKey();
+    setDaily((current) => {
+      const base = current.date === today ? current : { ...current, date: today, answered: 0 };
+      const previousGoalDate = base.lastGoalDate;
+      let streak = base.streak;
+      if (previousGoalDate && dayGap(previousGoalDate, today) > 1) streak = 0;
+      const answered = base.answered + 1;
+      let lastGoalDate = previousGoalDate;
+      if (answered >= DAILY_GOAL && previousGoalDate !== today) {
+        lastGoalDate = today;
+        streak = previousGoalDate && dayGap(previousGoalDate, today) === 1 ? streak + 1 : 1;
+      }
+      return { date: today, answered, streak, lastGoalDate };
+    });
+  }
+
+  function closeSessionModal() {
+    if (startingDeck) return;
+    setPendingDeckIndex(null);
+    setSessionError("");
+  }
+
+  function closeTopModal() {
+    if (pendingAdminDelete) {
+      if (!adminActionLoading) setPendingAdminDelete(null);
+      return true;
+    }
+    if (confirmAction) {
+      if (!confirmLoading) {
+        setConfirmAction(null);
+        setConfirmError("");
+      }
+      return true;
+    }
+    if (recoveryCodeToShow) {
+      setRecoveryCodeToShow("");
+      setRecoveryCopied(false);
+      return true;
+    }
+    if (showAdminPanel) {
+      setShowAdminPanel(false);
+      return true;
+    }
+    if (showForm) {
+      if (!ideaSubmitting) setShowForm(false);
+      return true;
+    }
+    if (pendingDeckIndex !== null) {
+      closeSessionModal();
+      return true;
+    }
+    if (showSettings) {
+      setShowSettings(false);
+      return true;
+    }
+    if (showLeaderboard) {
+      setShowLeaderboard(false);
+      return true;
+    }
+    return false;
+  }
+
+  async function confirmUserAction() {
+    if (!confirmAction || confirmLoading || !lockAction("user-confirm")) return;
+    if (confirmAction.kind === "quiz") {
+      unlockAction("user-confirm");
+      setConfirmAction(null);
+      returnToDecks();
+      return;
+    }
+    if (confirmAction.kind === "logout") {
+      unlockAction("user-confirm");
+      setConfirmAction(null);
+      performLogout();
+      return;
+    }
+    setConfirmLoading(true);
+    setConfirmError("");
+    const ideaId = confirmAction.ideaId;
+    try {
+      const client = getSupabaseClient();
+      if (client) {
+        if (!cloudReady) {
+          setConfirmError("Нет подключения к общему хранилищу. Попробуй ещё раз.");
+          return;
+        }
+        const { data: userData, error: userError } = await client.auth.getUser();
+        if (userError || !userData.user) {
+          setConfirmError("Не удалось удалить идею. Проверь подключение и попробуй ещё раз.");
+          return;
+        }
+        const { data, error } = await client.from("class_ideas")
+          .delete()
+          .eq("id", ideaId)
+          .eq("author_id", userData.user.id)
+          .eq("status", "pending")
+          .select("id");
+        if (error || !Array.isArray(data) || !data.length) {
+          setConfirmError("Не удалось удалить идею. Возможно, она уже проверена. Обнови приложение и попробуй ещё раз.");
+          return;
+        }
+      }
+      setIdeas((current) => current.filter((idea) => idea.id !== ideaId));
+      setVoted((current) => current.filter((ideaIdItem) => ideaIdItem !== ideaId));
+      setConfirmAction(null);
+    } catch {
+      setConfirmError("Не удалось удалить идею. Проверь подключение и попробуй ещё раз.");
+    } finally {
+      setConfirmLoading(false);
+      unlockAction("user-confirm");
+    }
   }
 
   const currentQuestion = activeDeck === null ? null : shuffledCards[questionIndex] ?? null;
@@ -931,21 +1162,20 @@ export default function Home() {
     : deckCatalog[pendingDeckIndex]?.count ?? 260;
   const pendingSessionOptions = getSessionLengthOptions(pendingDeckRemaining);
   const visibleIdeas = ideas.filter(isFifteenMinuteIdea);
-  const fifteenMinuteIdeas = visibleIdeas;
   const normalizedNickname = nickname.trim().toLocaleLowerCase("ru-RU");
   const myIdeas = visibleIdeas.filter((idea) => {
     const sameAuthor = idea.author.trim().toLocaleLowerCase("ru-RU") === normalizedNickname;
     const sameDevice = !idea.authorId || !currentUserId || idea.authorId === currentUserId;
     return Boolean(normalizedNickname && sameAuthor && sameDevice);
   });
+  const myIdeaIds = new Set(myIdeas.map((idea) => idea.id));
   const reputation = myIdeas.reduce((total, idea) => total + idea.votes, 0);
   const cardRank = getCardRank(cardPoints);
   const cardRankProgress = cardRank.nextRank
     ? Math.max(0, Math.min(100, ((cardPoints - cardRank.minPoints) / (cardRank.nextRank.minPoints - cardRank.minPoints)) * 100))
     : 100;
   const canModerate = isCloudAdmin;
-  const visibleNavigationItems = canModerate ? navigationItems : navigationItems.filter(([key]) => key !== "ideas");
-  const activeNavIndex = Math.max(0, visibleNavigationItems.findIndex(([key]) => key === section));
+  const activeNavIndex = Math.max(0, navigationItems.findIndex(([key]) => key === section));
   const submittedCurrentQuestion = selectedAnswers[questionIndex];
 
   useEffect(() => {
@@ -996,11 +1226,104 @@ export default function Home() {
     };
   }, [authReady, isAuthenticated, cloudReady, section, activeDeck, questionIndex, currentQuestion?.id, submittedCurrentQuestion, shuffledCards]);
 
+  useEffect(() => {
+    if (!topModal) {
+      if (modalIsOpenRef.current) {
+        modalIsOpenRef.current = false;
+        const trigger = modalTriggerRef.current;
+        modalTriggerRef.current = null;
+        modalLastFocusRef.current = {};
+        if (trigger && document.contains(trigger)) trigger.focus();
+      }
+      return;
+    }
+    const dialog = document.querySelector<HTMLElement>(`[data-modal="${topModal}"]`);
+    if (!dialog) return;
+    if (!modalIsOpenRef.current) {
+      modalIsOpenRef.current = true;
+      modalTriggerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    }
+    const focusableSelector = 'button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])';
+    const getFocusable = () => Array.from(dialog.querySelectorAll<HTMLElement>(focusableSelector)).filter((element) => element.getClientRects().length > 0);
+    const savedFocus = modalLastFocusRef.current[topModal];
+    const target = savedFocus && dialog.contains(savedFocus)
+      ? savedFocus
+      : dialog.querySelector<HTMLElement>("[data-autofocus]") ?? getFocusable()[0];
+    target?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        closeModalRef.current();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const focusable = getFocusable();
+      if (!focusable.length) {
+        event.preventDefault();
+        return;
+      }
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      const active = document.activeElement;
+      if (!dialog.contains(active)) {
+        event.preventDefault();
+        first.focus();
+        return;
+      }
+      if (event.shiftKey && active === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && active === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      const active = document.activeElement;
+      if (active instanceof HTMLElement && dialog.contains(active)) modalLastFocusRef.current[topModal] = active;
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [topModal]);
+
+  useEffect(() => {
+    const portalWindow = window as PortalWindow;
+    const handleBack = () => {
+      if (closeModalRef.current()) return true;
+      if (!isAuthenticated) {
+        if (authMode !== "login") {
+          setAuthMode("login");
+          setAuthError("");
+          setAuthNotice("");
+          return true;
+        }
+        return false;
+      }
+      if (section !== "home") {
+        setNavDirection("backward");
+        setCardBankError("");
+        setSessionError("");
+        setSection("home");
+        return true;
+      }
+      return false;
+    };
+    portalWindow.__classPortalHandleBack = handleBack;
+    return () => {
+      if (portalWindow.__classPortalHandleBack === handleBack) delete portalWindow.__classPortalHandleBack;
+    };
+  }, [isAuthenticated, authMode, section]);
+
+  useEffect(() => {
+    closeModalRef.current = closeTopModal;
+  });
+
   function navigateFromBottomBar(nextSection: Section) {
-    if (nextSection === "ideas" && !canModerate) return;
     if (nextSection === section) return;
-    const nextIndex = visibleNavigationItems.findIndex(([key]) => key === nextSection);
+    const nextIndex = navigationItems.findIndex(([key]) => key === nextSection);
     setNavDirection(nextIndex >= activeNavIndex ? "forward" : "backward");
+    setCardBankError("");
+    setSessionError("");
     setSection(nextSection);
   }
 
@@ -1060,8 +1383,9 @@ export default function Home() {
       if (isCorrect) setSessionCorrect((current) => current + 1);
       else {
         setSessionIncorrect((current) => current + 1);
-        setSessionWrongQuestions((current) => [...current, question]);
+        setSessionWrongQuestions((current) => [...current, { question, selectedOptionIndex, correctOptionIndex }]);
       }
+      if (!row.already_answered) recordDailyAnswer();
       cardPointsRef.current = Math.trunc(totalAfter);
       setCardPoints(cardPointsRef.current);
       setDecks((current) => current.map((deck) => ({
@@ -1081,7 +1405,7 @@ export default function Home() {
       setCardAnswerError("");
     } catch {
       scoredQuestionIndexes.current.delete(absoluteIndex);
-      setCardAnswerError("Не получилось проверить ответ. Если миграция ещё не запускалась, сначала выполни SQL-настройку карточек в Supabase.");
+      setCardAnswerError("Не получилось проверить ответ. Проверь интернет и попробуй ещё раз.");
     } finally {
       setAnswerSubmitting(false);
     }
@@ -1095,6 +1419,8 @@ export default function Home() {
     }
     const remaining = decks[index]?.cards.length ?? 0;
     setSessionLength(Math.min(15, remaining || 15));
+    setSessionError("");
+    setCardBankError("");
     setPendingDeckIndex(index);
     setPendingDeckNavigatesToCards(navigateToCards);
   }
@@ -1103,12 +1429,14 @@ export default function Home() {
     if (pendingDeckIndex === null || startingDeck || !lockAction("start-deck")) return;
     const client = getSupabaseClient();
     if (!client || !cloudReady) {
-      setCardBankError("Подключись к хранилищу, чтобы проверить оставшиеся вопросы.");
+      setSessionError(hasSupabaseConfig()
+        ? "Нет подключения к общему хранилищу. Проверь интернет и попробуй ещё раз."
+        : "Карточки пока недоступны. Попроси администратора обновить приложение.");
       unlockAction("start-deck");
       return;
     }
     setStartingDeck(true);
-    setCardBankError("");
+    setSessionError("");
     try {
       const selectedDeckIndex = pendingDeckIndex;
       const { data, error } = await client.rpc("get_class_card_questions", { target_subject: deckCatalog[selectedDeckIndex].subject });
@@ -1119,17 +1447,28 @@ export default function Home() {
       if (!freshCards.length) {
         setCardBankError("В этом наборе больше нет новых вопросов.");
         setPendingDeckIndex(null);
+        setSessionError("");
         if (pendingDeckNavigatesToCards) setSection("cards");
         return;
       }
+      setCardBankError("");
+      setSessionError("");
       startDeck(selectedDeckIndex, pendingDeckNavigatesToCards, Math.min(sessionLength, freshCards.length), freshCards);
       setPendingDeckIndex(null);
     } catch {
-      setCardBankError("Не удалось обновить список вопросов. Проверь интернет и попробуй ещё раз.");
+      setSessionError("Не удалось обновить список вопросов. Проверь интернет и попробуй ещё раз.");
     } finally {
       setStartingDeck(false);
       unlockAction("start-deck");
     }
+  }
+
+  function requestReturnToDecks() {
+    if (activeDeck !== null && !quizFinished) {
+      requestConfirm({ kind: "quiz" });
+      return;
+    }
+    returnToDecks();
   }
 
   function returnToDecks() {
@@ -1139,7 +1478,10 @@ export default function Home() {
     setQuestionIndex(0);
     setSelectedAnswers({});
     setQuizFinished(false);
+    setCardAnswerError("");
   }
+
+  const recoveryModal = recoveryCodeToShow ? <div className="modal-backdrop"><section className="modal recovery-modal" role="dialog" aria-modal="true" aria-labelledby="recovery-title" data-modal="recovery"><h2 id="recovery-title">Код восстановления</h2><p>Сохрани его: после закрытия посмотреть код будет нельзя. Он понадобится, если забудешь пароль.</p><code>{recoveryCodeToShow}</code><div className="recovery-actions"><button type="button" className={recoveryCopied ? "copy-code-button copied" : "copy-code-button"} onClick={() => { void copyRecoveryCode(); }} aria-live="polite">{recoveryCopied ? "Скопировано" : "Скопировать код"}</button><button className="primary-button" type="button" onClick={() => { setRecoveryCodeToShow(""); setRecoveryCopied(false); }}>Сохранил, продолжить</button></div></section></div> : null;
 
   if (!authReady) return <main className="mobile-app auth-loading" aria-label="Загрузка"/>;
 
@@ -1169,6 +1511,7 @@ export default function Home() {
           <button className="auth-submit" type="submit" disabled={authSubmitting}>{authSubmitting ? "Подожди…" : authMode === "register" ? "Создать аккаунт" : authMode === "recover" ? "Сохранить пароль" : "Войти"}</button>
         </form>
       </section>
+      {recoveryModal}
     </main>
   );
 
@@ -1184,7 +1527,7 @@ export default function Home() {
 
       <section className="accent-heading">
         {pageTitle[section] && <h1>{pageTitle[section]}</h1>}
-        <p>{section === "home" ? "Карточки, короткие игры и идеи" : section === "cards" ? "Выбери тему и проверь себя" : section === "activities" ? "Игры без телефона и подготовки" : section === "ideas" ? "Предложения участников" : "Твои предложения и поддержка других"}</p>
+        <p>{section === "home" ? "Карточки, идеи на 15 минут и твой профиль" : section === "cards" ? "Выбери тему и проверь себя" : section === "activities" ? "Короткие игры и занятия без подготовки" : "Твои идеи и поддержка других"}</p>
       </section>
 
       <div className={`screen-content ${navDirection === "forward" ? "slide-from-right" : "slide-from-left"}`} key={section}>
@@ -1192,12 +1535,18 @@ export default function Home() {
         {hasSupabaseConfig() && !cloudReady && !cloudError && <p className="modal-note" role="status">Подключаем общее хранилище…</p>}
         {section === "home" && <>
           <section className="content-section">
-            <div className="section-title"><div><b>Повторение</b><small>Выбери набор вопросов</small></div><button onClick={() => setSection("cards")}>Все наборы</button></div>
-            <div className="home-decks">{decks.map((deck, index) => <button className="glass-row" key={deck.subject} disabled={cardBankLoaded && !deck.cards.length} onClick={() => openDeckOptions(index, true)}><span className="row-copy"><b>{deck.title}</b><small>{questionCountLabel(cardBankLoaded ? deck.cards.length : deck.count)}</small></span><span className="row-action">{cardBankLoaded && !deck.cards.length ? "Завершено" : "Начать"}</span></button>)}</div>
+            <div className="section-title"><div><b>Повторение</b><small>Выбери набор вопросов</small></div><button type="button" onClick={() => navigateFromBottomBar("cards")}>Все наборы</button></div>
+            <div className="home-decks">{decks.map((deck, index) => <button type="button" className="glass-row" key={deck.subject} disabled={cardBankLoaded && !deck.cards.length} onClick={() => openDeckOptions(index, true)}><span className="row-copy"><b>{deck.title}</b><small>{questionCountLabel(cardBankLoaded ? deck.cards.length : deck.count)}</small></span><span className="row-action">{cardBankLoaded && !deck.cards.length ? "Завершено" : "Начать"}</span></button>)}</div>
           </section>
           <section className="content-section">
-            <div className="section-title"><div><b>Предложения</b><small>{visibleIdeas.length ? `${visibleIdeas.length} предложений` : "Пока пусто"}</small></div><button type="button" className="suggest-plus" aria-label="Предложить идею" title="Предложить идею" onClick={() => setShowForm(true)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></div>
-            {visibleIdeas.length ? <div className="glass-row"><span className="row-copy"><b>{visibleIdeas[0].title}</b><small>{visibleIdeas[0].category} · {visibleIdeas[0].status}</small></span></div> : <EmptyState description="Добавь первое предложение." illustrate={false}/>}
+            <div className="section-title">
+              <div><b>Идеи для 15 минут</b><small>{visibleIdeas.length ? ideaCountLabel(visibleIdeas.length) : "Пока пусто"}</small></div>
+              <div className="section-heading-actions">
+                {visibleIdeas.length > 0 && <button type="button" onClick={() => navigateFromBottomBar("activities")}>Все</button>}
+                <button type="button" className="suggest-plus" aria-label="Предложить идею" title="Предложить идею" onClick={() => setShowForm(true)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+              </div>
+            </div>
+            {visibleIdeas.length ? <div className="home-ideas">{visibleIdeas.slice(0, 3).map((idea) => <button type="button" className="glass-row home-idea-row" key={idea.id} onClick={() => navigateFromBottomBar("activities")}><span className="row-copy"><b>{idea.title}</b><small>{ideaCategoryLabel(idea.category)} · {idea.status}</small></span><span className="row-action">Открыть</span></button>)}</div> : <EmptyState description="Добавь первую идею для 15 минут." illustrate={false}/>}
           </section>
         </>}
 
@@ -1209,8 +1558,21 @@ export default function Home() {
               <div className="quiz-finish-score"><small>Изменение счёта</small><b className={sessionPointsDelta < 0 ? "negative" : "positive"}>{sessionPointsDelta > 0 ? "+" : sessionPointsDelta < 0 ? "−" : ""}{formatPoints(Math.abs(sessionPointsDelta))}</b></div>
               <div className="quiz-finish-stats"><div><b>{sessionCorrect}</b><small>верных</small></div><div><b>{sessionIncorrect}</b><small>ошибок</small></div><div><b>{sessionCorrect + sessionIncorrect ? `${Math.round((sessionCorrect / shuffledCards.length) * 100)}%` : "—"}</b><small>точность</small></div></div>
               {sessionCorrect + sessionIncorrect === 0 && sessionSkippedQuestions > 0 ? <p className="quiz-finish-note">Все вопросы уже решили на другом устройстве; повторно не показывал.</p> : sessionWrongQuestions.length ? <p className="quiz-finish-note">Ошибки учтены в результате. Каждый вопрос показывается только один раз.</p> : <p className="quiz-finish-note">Без ошибок. Отличная работа.</p>}
+              {sessionWrongQuestions.length > 0 && <div className="quiz-review">
+                <h3>Разбор ошибок</h3>
+                <div className="quiz-review-list">
+                  {sessionWrongQuestions.map((item, index) => <article className="quiz-review-card" key={`${item.question.id}-${index}`}>
+                    <div className="quiz-review-number">Вопрос {index + 1}</div>
+                    <b>{item.question.prompt}</b>
+                    <p className="quiz-review-wrong">Твой ответ: {item.question.options[item.selectedOptionIndex] ?? "—"}</p>
+                    <p className="quiz-review-correct">Правильный ответ: {item.question.options[item.correctOptionIndex] ?? "—"}</p>
+                    {item.question.explanation && <p className="quiz-review-explanation">{item.question.explanation}</p>}
+                  </article>)}
+                </div>
+                <p className="quiz-finish-note">Баллы за эти вопросы уже учтены и повторно не начисляются.</p>
+              </div>}
               {sessionSkippedQuestions > 0 && sessionCorrect + sessionIncorrect > 0 && <p className="quiz-finish-note">Пропущено {sessionSkippedQuestions}: их уже решили на другом устройстве.</p>}
-              <button className="back-link" onClick={returnToDecks}>К наборам</button>
+              <button className="back-link" type="button" onClick={returnToDecks}>К наборам</button>
             </div>
           ) : !currentQuestion ? (
             <>
@@ -1240,33 +1602,27 @@ export default function Home() {
               </div>
               {cardAnswerError && <p className="error-message" role="alert">{cardAnswerError}</p>}
               <div className="quiz-question-list">
-                  {currentQuestion && (() => {
-                  const question = currentQuestion;
-                  const absoluteIndex = questionIndex;
-                  const selectedAnswer = selectedAnswers[absoluteIndex];
-                  const selectedOption = selectedAnswer?.optionIndex;
-                  return <article className="quiz-question-card" key={absoluteIndex}>
-                    <div className="quiz-question-number">Задание {absoluteIndex + 1}</div>
-                    <h2>{question.prompt}</h2>
-                    <div className="answer-list">
-                      {question.options.map((option, optionIndex) => <button
-                        key={String(absoluteIndex) + "-" + String(optionIndex)}
-                        disabled={selectedAnswer !== undefined || answerSubmitting}
-                        className={selectedAnswer === undefined ? "answer-option" : optionIndex === selectedAnswer.correctOptionIndex ? "answer-option correct" : selectedOption === optionIndex ? "answer-option incorrect" : "answer-option"}
-                        onClick={() => { void submitCardAnswer(question, optionIndex, absoluteIndex); }}
-                      >
-                        <span className="answer-letter">{String.fromCharCode(65 + optionIndex)}</span>
-                        <span>{option}</span>
-                        {selectedAnswer !== undefined && optionIndex === selectedAnswer.correctOptionIndex && <small>Верный ответ</small>}
-                      </button>)}
-                    </div>
-                    {selectedAnswer !== undefined && <div className={selectedOption === selectedAnswer.correctOptionIndex ? "answer-feedback correct-feedback" : "answer-feedback wrong-feedback"}>
-                      <b>{selectedAnswer.alreadyAnswered ? "Этот вопрос уже решали · повтор без очков" : selectedAnswer.delta > 0 ? "Верно · +1 балл" : "Ошибка · −2 балла"}</b>
-                      <p>{question.explanation}</p>
-                      <small className="score-after-answer">После ответа: {formatPoints(selectedAnswer.totalAfter)}</small>
-                    </div>}
-                  </article>;
-                })()}
+                <article className="quiz-question-card" key={questionIndex}>
+                  <div className="quiz-question-number">Задание {questionIndex + 1}</div>
+                  <h2>{currentQuestion.prompt}</h2>
+                  <div className="answer-list">
+                    {currentQuestion.options.map((option, optionIndex) => <button
+                      key={String(questionIndex) + "-" + String(optionIndex)}
+                      disabled={submittedCurrentQuestion !== undefined || answerSubmitting}
+                      className={submittedCurrentQuestion === undefined ? "answer-option" : optionIndex === submittedCurrentQuestion.correctOptionIndex ? "answer-option correct" : submittedCurrentQuestion.optionIndex === optionIndex ? "answer-option incorrect" : "answer-option"}
+                      onClick={() => { void submitCardAnswer(currentQuestion, optionIndex, questionIndex); }}
+                    >
+                      <span className="answer-letter">{String.fromCharCode(65 + optionIndex)}</span>
+                      <span>{option}</span>
+                      {submittedCurrentQuestion !== undefined && optionIndex === submittedCurrentQuestion.correctOptionIndex && <small>Верный ответ</small>}
+                    </button>)}
+                  </div>
+                  {submittedCurrentQuestion !== undefined && <div className={submittedCurrentQuestion.optionIndex === submittedCurrentQuestion.correctOptionIndex ? "answer-feedback correct-feedback" : "answer-feedback wrong-feedback"}>
+                    <b>{submittedCurrentQuestion.alreadyAnswered ? "Этот вопрос уже решали · повтор без очков" : submittedCurrentQuestion.delta > 0 ? "Верно · +1 балл" : "Ошибка · −2 балла"}</b>
+                    <p>{currentQuestion.explanation}</p>
+                    <small className="score-after-answer">После ответа: {formatPoints(submittedCurrentQuestion.totalAfter)}</small>
+                  </div>}
+                </article>
               </div>
               {answeredCurrentQuestion ? (
                 <button className="next-question-button" onClick={() => {
@@ -1281,35 +1637,38 @@ export default function Home() {
                   <span aria-hidden="true">→</span>
                 </button>
               ) : <p className="quiz-batch-hint">Выбери вариант ответа. После этого появится кнопка «Далее».</p>}
-              <button className="back-link" onClick={returnToDecks}>К наборам</button>
+              <button className="back-link" type="button" onClick={requestReturnToDecks}>К наборам</button>
             </div>
           )}
         </section>}
 
-        {section === "activities" && <section className="content-section"><div className="section-title"><div><b>Идеи на 15 минут</b><small>{fifteenMinuteIdeas.length ? "Выбирайте и поддерживайте идеи" : "Предложи короткую игру или занятие"}</small></div><button type="button" className="suggest-plus" aria-label="Предложить идею" title="Предложить идею" onClick={() => setShowForm(true)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></div>{fifteenMinuteIdeas.length ? <div className="idea-list">{fifteenMinuteIdeas.map(renderIdeaCard)}</div> : <EmptyState description="Добавь короткую игру или занятие."/>}</section>}
-
-        {section === "ideas" && canModerate && <section className="content-section"><div className="section-title"><div><b>Предложения</b><small>Голосуйте за то, что добавить</small></div><button type="button" className="suggest-plus" aria-label="Предложить идею" title="Предложить идею" onClick={() => setShowForm(true)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></div>{visibleIdeas.length ? <div className="idea-list">{visibleIdeas.map(renderIdeaCard)}</div> : <EmptyState description="Предложи игру для 15 минутки."/>}</section>}
+        {section === "activities" && <section className="content-section"><div className="section-title"><div><b>Идеи для 15 минут</b><small>{visibleIdeas.length ? "Выбирай и поддерживай идеи" : "Предложи короткую игру или занятие"}</small></div><button type="button" className="suggest-plus" aria-label="Предложить идею" title="Предложить идею" onClick={() => setShowForm(true)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></div>{visibleIdeas.length ? <div className="idea-list">{visibleIdeas.map(renderIdeaCard)}</div> : <EmptyState description="Добавь короткую игру или занятие."/>}</section>}
 
         {section === "profile" && <section className="content-section profile-section">
           <div className="profile-summary">
             <div className="profile-person"><span className="profile-avatar">{nickname ? nickname.trim()[0]?.toUpperCase() : "У"}</span><div><b>{nickname || "Пользователь"}</b><small>Личный профиль</small></div></div>
-            <div className="profile-stats"><div><b>{myIdeas.length}</b><small>предложений</small></div><div><b>{reputation}</b><small>репутация</small></div></div>
-            <p>Репутация — сумма голосов на твоих предложениях.</p>
+            <div className="profile-stats"><div><b>{myIdeas.length}</b><small>{pluralRu(myIdeas.length, "идея", "идеи", "идей")}</small></div><div><b>{reputation}</b><small>репутация</small></div></div>
+            <p>Репутация — сумма голосов на твоих идеях.</p>
           </div>
-          <div className="card-rank-card profile-rank-card">
+          <div className="card-rank-card">
             <div className="card-rank-heading"><div><small>Звание за карточки</small><b>{cardRank.name}</b></div><span>Счёт: {cardPoints}</span></div>
           </div>
-          <div className="section-title"><div><b>Мои предложения</b><small>Все идеи, которые ты отправил</small></div><button type="button" className="suggest-plus" aria-label="Предложить идею" title="Предложить идею" onClick={() => setShowForm(true)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></div>
-          {myIdeas.length ? <div className="idea-list">{myIdeas.map((idea) => <article className="idea-row profile-idea-row" key={idea.id}><div className="row-copy"><small>{idea.category}</small><b>{idea.title}</b>{idea.details && <small>{idea.details}</small>}<small className="idea-status">{idea.status}</small></div><span className="profile-votes">{idea.votes}<small>голосов</small></span></article>)}</div> : <EmptyState description="Когда отправишь идею, она появится здесь вместе с поддержкой других." illustrate={false}/>}
+          <div className="card-rank-card profile-rank-card">
+            <div className="card-rank-heading"><div><small>Цель на сегодня</small><b>{Math.min(daily.answered, DAILY_GOAL)} из {DAILY_GOAL} вопросов</b></div><span>{daily.streak > 0 ? `Серия: ${dayCountLabel(daily.streak)}` : "Серия: 0 дней"}</span></div>
+            <div className="rank-progress-track"><span style={{ width: `${Math.min(100, (daily.answered / DAILY_GOAL) * 100)}%` }}/></div>
+            <small className="rank-next-label">{daily.answered >= DAILY_GOAL ? "Цель выполнена — отличная работа!" : `Осталось ${questionCountLabel(DAILY_GOAL - daily.answered)}`}</small>
+          </div>
+          <div className="section-title"><div><b>Мои идеи</b><small>Все идеи, которые ты отправил</small></div><button type="button" className="suggest-plus" aria-label="Предложить идею" title="Предложить идею" onClick={() => setShowForm(true)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></div>
+          {myIdeas.length ? <div className="idea-list">{myIdeas.map((idea) => <article className="idea-row profile-idea-row" key={idea.id}><div className="row-copy"><small>{ideaCategoryLabel(idea.category)}</small><b>{idea.title}</b>{idea.details && <small>{idea.details}</small>}<small className="idea-status">{idea.status}</small></div><div className="profile-idea-actions"><span className="profile-votes">{idea.votes}<small>{pluralRu(idea.votes, "голос", "голоса", "голосов")}</small></span>{idea.status === "На проверке" && <button type="button" className="danger-button" onClick={() => requestConfirm({ kind: "delete-idea", ideaId: idea.id, label: idea.title })}>Удалить</button>}</div></article>)}</div> : <EmptyState description="Когда предложишь идею, она появится здесь вместе с поддержкой других." illustrate={false}/>}
         </section>}
       </div>
 
-      <nav className="bottom-nav" aria-label="Разделы сайта" style={{ gridTemplateColumns: `repeat(${visibleNavigationItems.length}, minmax(0, 1fr))` }}>
-        <span className="nav-active-indicator" aria-hidden="true" style={{ width: `calc(${100 / visibleNavigationItems.length}% - ${4 + 10 / visibleNavigationItems.length}px)`, transform: `translateX(${activeNavIndex * 100}%)`, marginLeft: `${activeNavIndex * 4}px` }}/>
-        {visibleNavigationItems.map(([key, label]) => <button key={key} aria-current={section === key ? "page" : undefined} className={section === key ? "bottom-tab active" : "bottom-tab"} onClick={() => navigateFromBottomBar(key)}><Icon name={key}/><span>{label}</span></button>)}
+      <nav className="bottom-nav" aria-label="Разделы сайта" style={{ gridTemplateColumns: `repeat(${navigationItems.length}, minmax(0, 1fr))` }}>
+        <span className="nav-active-indicator" aria-hidden="true" style={{ width: `calc(${100 / navigationItems.length}% - ${4 + 10 / navigationItems.length}px)`, transform: `translateX(${activeNavIndex * 100}%)`, marginLeft: `${activeNavIndex * 4}px` }}/>
+        {navigationItems.map(([key, label]) => <button type="button" key={key} aria-current={section === key ? "page" : undefined} className={section === key ? "bottom-tab active" : "bottom-tab"} onClick={() => navigateFromBottomBar(key)}><Icon name={key}/><span>{label}</span></button>)}
       </nav>
 
-      {showLeaderboard && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowLeaderboard(false); }}><section className="modal leaderboard-modal" aria-labelledby="leaderboard-title" aria-modal="true" role="dialog">
+      {showLeaderboard && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowLeaderboard(false); }}><section className="modal leaderboard-modal" aria-labelledby="leaderboard-title" aria-modal="true" role="dialog" data-modal="leaderboard">
         <button type="button" className="modal-close" onClick={() => setShowLeaderboard(false)}>Закрыть</button>
         <div className="leaderboard-modal-heading"><div><h2 id="leaderboard-title">Лидеры</h2><p>Таблица очков за карточки</p></div><span className="leaderboard-trophy" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M8 4h8v5a4 4 0 0 1-8 0V4Z"/><path d="M8 6H5v2a4 4 0 0 0 4 4m7-6h3v2a4 4 0 0 1-4 4M12 13v5m-4 2h8m-6-2h4"/></svg></span></div>
         {leaderboardLoading && !leaderboard.length && <p className="leaderboard-empty" role="status">Загружаю результаты…</p>}
@@ -1318,46 +1677,56 @@ export default function Home() {
         {leaderboard.length > 0 && <ol className="leaderboard-list">{leaderboard.map((entry) => <li className={entry.is_current_user ? "leaderboard-row current" : "leaderboard-row"} key={`${entry.rank_position}-${entry.display_name}`}><span className="leaderboard-position">{entry.rank_position}</span><b>{entry.display_name}</b><span className="leaderboard-points">{formatPoints(entry.points)}</span></li>)}</ol>}
       </section></div>}
 
-      {showForm && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !ideaSubmitting) setShowForm(false); }}><form className="modal" onSubmit={saveIdea}><button type="button" className="modal-close" disabled={ideaSubmitting} onClick={() => setShowForm(false)}>Закрыть</button><h2>Идея для 15 минутки</h2><label>Название<input required maxLength={70} disabled={ideaSubmitting} value={ideaTitle} onChange={(event) => setIdeaTitle(event.target.value)} placeholder="Например, викторина по математике"/></label><label>Описание<textarea maxLength={500} disabled={ideaSubmitting} value={ideaDetails} onChange={(event) => setIdeaDetails(event.target.value)} placeholder="Коротко опиши идею"/></label><p className="modal-note">Предложение появится после проверки администратором.</p><button className="primary-button" type="submit" disabled={ideaSubmitting}>{ideaSubmitting ? "Отправляю…" : "Отправить"}</button></form></div>}
+      {showForm && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !ideaSubmitting) setShowForm(false); }}><form className="modal" onSubmit={saveIdea} role="dialog" aria-modal="true" aria-labelledby="idea-form-title" data-modal="idea"><button type="button" className="modal-close" disabled={ideaSubmitting} onClick={() => setShowForm(false)}>Закрыть</button><h2 id="idea-form-title">Новая идея для 15 минут</h2><label>Название<input required maxLength={70} disabled={ideaSubmitting} data-autofocus value={ideaTitle} onChange={(event) => setIdeaTitle(event.target.value)} placeholder="Например, викторина по математике"/></label><label>Описание<textarea maxLength={500} disabled={ideaSubmitting} value={ideaDetails} onChange={(event) => setIdeaDetails(event.target.value)} placeholder="Коротко опиши идею"/></label><p className="modal-note">Идея появится после проверки администратором.</p><button className="primary-button" type="submit" disabled={ideaSubmitting}>{ideaSubmitting ? "Отправляю…" : "Отправить"}</button></form></div>}
 
-      {pendingDeckIndex !== null && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !startingDeck) setPendingDeckIndex(null); }}><section className="modal session-modal" aria-labelledby="session-title" aria-modal="true" role="dialog"><button type="button" className="modal-close" disabled={startingDeck} onClick={() => setPendingDeckIndex(null)}>Закрыть</button><h2 id="session-title">Сколько вопросов?</h2><p className="modal-note">Доступно новых вопросов: {pendingDeckRemaining}. Выбери короткую тренировку или все оставшиеся.</p><div className="session-length-options" role="group" aria-label="Количество вопросов">{pendingSessionOptions.map((option) => <button type="button" key={option.value} disabled={startingDeck} aria-pressed={sessionLength === option.value} className={sessionLength === option.value ? "session-length-option selected" : "session-length-option"} onClick={() => setSessionLength(option.value)}><b>{option.value}</b><small>{option.label}</small></button>)}</div><button type="button" className="primary-button" disabled={startingDeck} onClick={() => { void beginSelectedDeck(); }}>{startingDeck ? "Обновляю вопросы…" : `Начать · ${questionCountLabel(Math.min(sessionLength, pendingDeckRemaining))}`}</button></section></div>}
+      {pendingDeckIndex !== null && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) closeSessionModal(); }}><section className="modal session-modal" aria-labelledby="session-title" aria-modal="true" role="dialog" data-modal="session"><button type="button" className="modal-close" disabled={startingDeck} onClick={closeSessionModal}>Закрыть</button><h2 id="session-title">Сколько вопросов?</h2><p className="modal-note">Осталось {questionCountLabel(pendingDeckRemaining)}. Выбери короткую тренировку или все оставшиеся.</p><div className="session-length-options" role="group" aria-label="Количество вопросов">{pendingSessionOptions.map((option) => <button type="button" key={option.value} disabled={startingDeck} aria-pressed={sessionLength === option.value} className={sessionLength === option.value ? "session-length-option selected" : "session-length-option"} onClick={() => setSessionLength(option.value)}><b>{option.value}</b><small>{option.label}</small></button>)}</div>{sessionError && <p className="error-message session-error" role="alert">{sessionError}</p>}<button type="button" className="primary-button" disabled={startingDeck} onClick={() => { void beginSelectedDeck(); }}>{startingDeck ? "Обновляю вопросы…" : `Начать · ${questionCountLabel(Math.min(sessionLength, pendingDeckRemaining))}`}</button></section></div>}
 
-      {showSettings && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowSettings(false); }}><section className="modal settings-modal" aria-labelledby="settings-title"><button type="button" className="modal-close" onClick={() => setShowSettings(false)}>Закрыть</button><div className="settings-heading"><span className="settings-mark"><Icon name="settings"/></span><div><h2 id="settings-title">Настройки</h2><p>Настрой приложение под себя</p></div></div><div className="setting-card"><div className="setting-copy"><b>Оформление</b><small>Выбери удобную тему</small></div><div className="theme-switch" role="group" aria-label="Тема оформления"><button type="button" aria-pressed={theme === "light"} className={theme === "light" ? "selected" : ""} onClick={() => setTheme("light")}>Светлая</button><button type="button" aria-pressed={theme === "dark"} className={theme === "dark" ? "selected" : ""} onClick={() => setTheme("dark")}>Тёмная</button></div></div>{canModerate && <button className="settings-admin" type="button" onClick={openAdminPanel}><span className="admin-indicator"/><span className="settings-admin-copy"><b>Админка</b><small>Управление постами и аккаунтами</small></span><span className="settings-admin-open">Открыть →</span></button>}<button className="logout-button" type="button" onClick={logout}>Выйти из аккаунта</button></section></div>}
+      {showSettings && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowSettings(false); }}><section className="modal settings-modal" aria-labelledby="settings-title" aria-modal="true" role="dialog" data-modal="settings"><button type="button" className="modal-close" onClick={() => setShowSettings(false)}>Закрыть</button><div className="settings-heading"><span className="settings-mark"><Icon name="settings"/></span><div><h2 id="settings-title">Настройки</h2><p>Настрой приложение под себя</p></div></div><div className="setting-card"><div className="setting-copy"><b>Оформление</b><small>Выбери удобную тему</small></div><div className="theme-switch" role="group" aria-label="Тема оформления"><button type="button" aria-pressed={theme === "light"} className={theme === "light" ? "selected" : ""} onClick={() => setTheme("light")}>Светлая</button><button type="button" aria-pressed={theme === "dark"} className={theme === "dark" ? "selected" : ""} onClick={() => setTheme("dark")}>Тёмная</button></div></div>{canModerate && <button className="settings-admin" type="button" onClick={openAdminPanel}><span className="admin-indicator"/><span className="settings-admin-copy"><b>Админка</b><small>Управление идеями и аккаунтами</small></span><span className="settings-admin-open">Открыть →</span></button>}<button className="logout-button" type="button" onClick={requestLogout}>Выйти из аккаунта</button></section></div>}
 
-      {showAdminPanel && canModerate && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowAdminPanel(false); }}><section className="modal admin-panel" aria-labelledby="admin-panel-title" aria-modal="true" role="dialog">
+      {showAdminPanel && canModerate && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowAdminPanel(false); }}><section className="modal admin-panel" aria-labelledby="admin-panel-title" aria-modal="true" role="dialog" data-modal="admin">
         <button type="button" className="modal-close" onClick={() => setShowAdminPanel(false)}>Закрыть</button>
         <div className="admin-panel-heading"><div><span className="admin-eyebrow">МОДЕРАЦИЯ ПОРТАЛА</span><h2 id="admin-panel-title">Админка</h2></div><span className="admin-shield">A</span></div>
         <div className="admin-tabs" role="tablist" aria-label="Разделы админки">
-          <button type="button" role="tab" aria-selected={adminTab === "posts"} className={adminTab === "posts" ? "admin-tab active" : "admin-tab"} onClick={() => { setAdminTab("posts"); setAdminError(""); }}>Посты <span>{visibleIdeas.length}</span></button>
+          <button type="button" role="tab" aria-selected={adminTab === "ideas"} className={adminTab === "ideas" ? "admin-tab active" : "admin-tab"} onClick={() => { setAdminTab("ideas"); setAdminError(""); }}>Идеи <span>{visibleIdeas.length}</span></button>
           <button type="button" role="tab" aria-selected={adminTab === "accounts"} className={adminTab === "accounts" ? "admin-tab active" : "admin-tab"} onClick={() => { setAdminTab("accounts"); void loadClassMembers(); }}>Аккаунты <span>{members.length}</span></button>
         </div>
         {adminError && <p className="admin-error" role="alert">{adminError}</p>}
-        {adminTab === "posts" ? <div className="admin-list">
+        {adminTab === "ideas" ? <div className="admin-list">
           {visibleIdeas.length ? visibleIdeas.map((idea) => <article className="admin-list-row" key={idea.id}>
-            <div className="admin-row-copy"><small>{idea.category} · {idea.author} · {idea.status}</small><b>{idea.title}</b>{idea.details && <small>{idea.details}</small>}</div>
-            <button className="danger-button" type="button" onClick={() => requestPostDeletion(idea)}>Удалить</button>
-          </article>) : <p className="admin-empty">Постов пока нет.</p>}
+            <div className="admin-row-copy"><small>{ideaCategoryLabel(idea.category)} · {idea.author} · {idea.status}</small><b>{idea.title}</b>{idea.details && <small>{idea.details}</small>}</div>
+            <button className="danger-button" type="button" onClick={() => requestIdeaDeletion(idea)}>Удалить</button>
+          </article>) : <p className="admin-empty">Идей пока нет.</p>}
         </div> : <div className="admin-list">
-          <p className="admin-explanation">Это аккаунты устройств в общем хранилище. Удаление уберёт их посты и голоса; локальный вход с чужого устройства не удаляется.</p>
+          <p className="admin-explanation">Это аккаунты устройств в общем хранилище. Удаление уберёт их идеи и голоса; локальный вход с чужого устройства не удаляется.</p>
           {membersLoading ? <p className="admin-empty">Загружаю аккаунты…</p> : members.length ? members.map((member) => <article className="admin-list-row" key={member.user_id}>
             <div className="admin-member-mark">{member.display_name.slice(0, 1).toUpperCase()}</div>
-            <div className="admin-row-copy"><b>{member.display_name}</b><small>{member.post_count} постов · {new Date(member.created_at).toLocaleDateString("ru-RU")}</small></div>
+            <div className="admin-row-copy"><b>{member.display_name}</b><small>{ideaCountLabel(member.post_count)} · {new Date(member.created_at).toLocaleDateString("ru-RU")}</small></div>
             <button className="danger-button" type="button" onClick={() => requestAccountDeletion(member)}>Удалить</button>
           </article>) : <p className="admin-empty">Пока нет аккаунтов.</p>}
         </div>}
       </section></div>}
 
-      {pendingAdminDelete && <div className="modal-backdrop confirm-layer" onMouseDown={(event) => { if (event.target === event.currentTarget && !adminActionLoading) setPendingAdminDelete(null); }}><section className="modal confirm-modal" role="dialog" aria-modal="true" aria-labelledby="delete-confirm-title">
+      {pendingAdminDelete && <div className="modal-backdrop confirm-layer" onMouseDown={(event) => { if (event.target === event.currentTarget && !adminActionLoading) setPendingAdminDelete(null); }}><section className="modal confirm-modal" role="dialog" aria-modal="true" aria-labelledby="delete-confirm-title" data-modal="confirm">
         <button type="button" className="modal-close" disabled={adminActionLoading} onClick={() => setPendingAdminDelete(null)}>Отмена</button>
         <span className="delete-mark">!</span>
-        <h2 id="delete-confirm-title">{pendingAdminDelete.kind === "account" ? "Удалить аккаунт?" : "Удалить пост?"}</h2>
+        <h2 id="delete-confirm-title">{pendingAdminDelete.kind === "account" ? "Удалить аккаунт?" : "Удалить идею?"}</h2>
         <p><b>{pendingAdminDelete.label}</b></p>
-        <p>{pendingAdminDelete.kind === "account" ? "Вместе с аккаунтом удалятся его посты и голоса. Это действие нельзя отменить." : "Пост и голоса под ним будут удалены без возможности восстановления."}</p>
+        <p>{pendingAdminDelete.kind === "account" ? "Вместе с аккаунтом удалятся его идеи и голоса. Это действие нельзя отменить." : "Идея и голоса под ней будут удалены без возможности восстановления."}</p>
         {adminError && <p className="admin-error" role="alert">{adminError}</p>}
         <button className="danger-confirm-button" type="button" disabled={adminActionLoading} onClick={() => { void confirmAdminDeletion(); }}>{adminActionLoading ? "Удаляю…" : "Удалить"}</button>
       </section></div>}
 
-      {recoveryCodeToShow && <div className="modal-backdrop"><section className="modal recovery-modal" aria-labelledby="recovery-title"><h2 id="recovery-title">Код восстановления</h2><p>Сохрани его: после закрытия посмотреть код будет нельзя. Он понадобится, если забудешь пароль.</p><code>{recoveryCodeToShow}</code><button className="primary-button" type="button" onClick={() => setRecoveryCodeToShow("")}>Сохранил, продолжить</button></section></div>}
+      {confirmAction && <div className="modal-backdrop confirm-layer" onMouseDown={(event) => { if (event.target === event.currentTarget && !confirmLoading) { setConfirmAction(null); setConfirmError(""); } }}><section className="modal confirm-modal" role="dialog" aria-modal="true" aria-labelledby="user-confirm-title" data-modal="user-confirm">
+        <button type="button" className="modal-close" disabled={confirmLoading} onClick={() => { setConfirmAction(null); setConfirmError(""); }}>{confirmAction.kind === "quiz" ? "Остаться" : "Отмена"}</button>
+        {confirmAction.kind === "delete-idea" && <span className="delete-mark">!</span>}
+        <h2 id="user-confirm-title">{confirmAction.kind === "quiz" ? "Выйти из тренировки?" : confirmAction.kind === "logout" ? "Выйти из аккаунта?" : "Удалить идею?"}</h2>
+        {confirmAction.kind === "delete-idea" && <p><b>{confirmAction.label}</b></p>}
+        <p>{confirmAction.kind === "quiz" ? "Текущая тренировка закроется, а её результаты не будут показаны. Уже начисленные баллы останутся." : confirmAction.kind === "logout" ? "На этом устройстве придётся снова войти по логину и паролю." : "Идея удалится без возможности восстановления."}</p>
+        {confirmError && <p className="admin-error" role="alert">{confirmError}</p>}
+        <button className={confirmAction.kind === "delete-idea" ? "danger-confirm-button" : "primary-button"} type="button" disabled={confirmLoading} onClick={() => { void confirmUserAction(); }}>{confirmLoading ? "Удаляю…" : confirmAction.kind === "quiz" ? "К наборам" : confirmAction.kind === "logout" ? "Выйти" : "Удалить"}</button>
+      </section></div>}
+
+      {recoveryModal}
     </main>
   );
 }
