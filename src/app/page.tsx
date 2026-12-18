@@ -2093,19 +2093,11 @@ export default function Home() {
         <button className="top-settings" onClick={() => setShowSettings(true)} aria-label="Настройки" title="Настройки"><Icon name="settings"/></button>
       </header>
 
-      {section === "home" ? (
-        <section className="accent-heading" aria-labelledby="home-title">
-          <h1 id="home-title">Что сегодня?</h1>
-          <p>Карточки, идеи на 15 минут и твой профиль</p>
-        </section>
-      ) : (
-        <section className="accent-heading">
-          <h1>{pageTitle[section]}</h1>
-          <p>{section === "cards" ? "Выбери тему и проверь себя" : section === "activities" ? "Короткие игры и занятия без подготовки" : "Твои идеи и поддержка других"}</p>
-        </section>
-      )}
-
       <div className={`screen-content ${navDirection === "forward" ? "slide-from-right" : "slide-from-left"}${section === "home" ? " no-scroll" : ""}${quizActive ? " quiz-focus" : ""}`} key={section}>
+        <div className="screen-heading">
+          <h1>{section === "home" ? "Что сегодня?" : pageTitle[section]}</h1>
+          <p>{section === "home" ? "Карточки, идеи на 15 минут и твой профиль" : section === "cards" ? "Выбери тему и проверь себя" : section === "activities" ? "Короткие игры и занятия без подготовки" : "Твои идеи и поддержка других"}</p>
+        </div>
         {cloudError && <p className="error-message" role="alert">{cloudError}</p>}
         {hasSupabaseConfig() && !cloudReady && !cloudError && <p className="modal-note" role="status">Подключаем общее хранилище…</p>}
         {section === "home" && <>
