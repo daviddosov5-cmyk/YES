@@ -12,7 +12,7 @@ type StoredIdea = Omit<Idea, "id"> & { id?: string };
 type CloudIdea = { id: string; title: string; details: string; category: string; votes: number; status: "pending" | "approved"; author_name: string; author_id: string; created_at?: string };
 type IdeaSort = "popular" | "new";
 type CloudMember = { user_id: string; display_name: string; created_at: string; post_count: number };
-type CloudAdmin = { user_id: string; display_name: string; created_at: string; is_current_user: boolean };
+type CloudAdmin = { user_id: string; display_name: string; created_at: string; is_current_user: boolean; is_super_admin: boolean };
 type AdminTab = "ideas" | "accounts" | "admins";
 type PendingAdminDelete = { kind: "idea" | "account"; id: string; label: string };
 type Flashcard = { id: string; prompt: string; options: string[]; explanation: string; topic: string };
@@ -337,6 +337,7 @@ export default function Home() {
   const [commentSubmittingId, setCommentSubmittingId] = useState<string | null>(null);
   const [commentErrors, setCommentErrors] = useState<Record<string, string>>({});
   const [isCloudAdmin, setIsCloudAdmin] = useState(false);
+  const [isCloudSuperAdmin, setIsCloudSuperAdmin] = useState(false);
   const [cloudReady, setCloudReady] = useState(false);
   const [cloudError, setCloudError] = useState("");
   const localIdeasRef = useRef<Idea[]>([]);
@@ -631,6 +632,7 @@ export default function Home() {
       setDaily(initialDailyProgress());
       setIsAuthenticated(false);
       setIsCloudAdmin(false);
+      setIsCloudSuperAdmin(false);
       setCloudReady(false);
       setCardBankLoaded(false);
       setCloudError("");
@@ -768,11 +770,18 @@ export default function Home() {
 
       const { data: adminResult, error: adminError } = await client.rpc("is_class_admin");
       if (adminError) { showCloudError(); return; }
+      const adminAccess = Boolean(adminResult);
+      let superAdminAccess = false;
+      if (adminAccess) {
+        const { data: superAdminResult, error: superAdminError } = await client.rpc("is_class_super_admin");
+        if (!superAdminError) superAdminAccess = Boolean(superAdminResult);
+      }
       if (cancelled) return;
 
       setIdeas(((remoteRows ?? []) as CloudIdea[]).map(fromCloudIdea));
       setVoted((voteRows ?? []).map((vote) => vote.idea_id as string));
-      setIsCloudAdmin(Boolean(adminResult));
+      setIsCloudAdmin(adminAccess);
+      setIsCloudSuperAdmin(superAdminAccess);
       setCloudReady(true);
       setCardBankError("");
       setSessionError("");
@@ -1085,8 +1094,8 @@ export default function Home() {
 
   async function loadClassAdmins() {
     const client = getSupabaseClient();
-    if (!client || !isCloudAdmin || !lockAction("load-class-admins")) {
-      if (!client || !isCloudAdmin) setAdminError("Список администраторов доступен только администратору при подключённом хранилище.");
+    if (!client || !isCloudSuperAdmin || !lockAction("load-class-admins")) {
+      if (!client || !isCloudSuperAdmin) setAdminError("Список администраторов доступен только супер-администратору при подключённом хранилище.");
       return;
     }
     setAdminsLoading(true);
@@ -1108,6 +1117,7 @@ export default function Home() {
   }
 
   function openAdminTab(tab: AdminTab) {
+    if (tab === "admins" && !isCloudSuperAdmin) return;
     setAdminTab(tab);
     setAdminError("");
     if (tab === "accounts") void loadClassMembers();
@@ -1119,7 +1129,7 @@ export default function Home() {
 
   async function changeClassAdmin(targetUserId: string, makeAdmin: boolean) {
     const client = getSupabaseClient();
-    if (!client || !isCloudAdmin || adminActionId !== null || !lockAction("toggle-class-admin")) return;
+    if (!client || !isCloudSuperAdmin || adminActionId !== null || !lockAction("toggle-class-admin")) return;
     setAdminActionId(targetUserId);
     setAdminError("");
     try {
@@ -2471,7 +2481,7 @@ export default function Home() {
           <section className="sett-group" aria-labelledby="settings-account-label">
             <h3 className="sett-label" id="settings-account-label">Аккаунт</h3>
             <div className="sett-card sett-card-list">
-              {canModerate && <button type="button" className="sett-link" onClick={openAdminPanel}><span className="sett-icon" aria-hidden="true"><b>A</b></span><span className="sett-copy"><b>Админка</b><small>Идеи, ученики и администраторы</small></span><span className="sett-chevron" aria-hidden="true">›</span></button>}
+              {canModerate && <button type="button" className="sett-link" onClick={openAdminPanel}><span className="sett-icon" aria-hidden="true"><b>A</b></span><span className="sett-copy"><b>Админка</b><small>{isCloudSuperAdmin ? "Идеи, ученики и администраторы" : "Идеи и ученики"}</small></span><span className="sett-chevron" aria-hidden="true">›</span></button>}
               <button type="button" className="sett-link danger" onClick={requestLogout}><span className="sett-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M10 5H7a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h3"/><path d="M15 8l4 4-4 4M19 12H9"/></svg></span><span className="sett-copy"><b>Выйти из аккаунта</b><small>Понадобится логин и пароль</small></span><span className="sett-chevron" aria-hidden="true">›</span></button>
             </div>
           </section>
@@ -2481,10 +2491,10 @@ export default function Home() {
       {showAdminPanel && canModerate && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowAdminPanel(false); }}><section className="modal admin-panel" aria-labelledby="admin-panel-title" aria-modal="true" role="dialog" data-modal="admin">
         <button type="button" className="modal-close" onClick={() => setShowAdminPanel(false)}>Закрыть</button>
         <div className="admin-panel-heading"><div><span className="admin-eyebrow">МОДЕРАЦИЯ ПОРТАЛА</span><h2 id="admin-panel-title">Админка</h2></div><span className="admin-shield">A</span></div>
-        <div className="admin-tabs" role="tablist" aria-label="Разделы админки">
+        <div className="admin-tabs" role="tablist" aria-label="Разделы админки" style={{ gridTemplateColumns: `repeat(${isCloudSuperAdmin ? 3 : 2}, minmax(0, 1fr))` }}>
           <button type="button" role="tab" aria-selected={adminTab === "ideas"} className={adminTab === "ideas" ? "admin-tab active" : "admin-tab"} onClick={() => openAdminTab("ideas")}>Идеи <span>{visibleIdeas.length}</span></button>
           <button type="button" role="tab" aria-selected={adminTab === "accounts"} className={adminTab === "accounts" ? "admin-tab active" : "admin-tab"} onClick={() => openAdminTab("accounts")}>Ученики <span>{members.length}</span></button>
-          <button type="button" role="tab" aria-selected={adminTab === "admins"} className={adminTab === "admins" ? "admin-tab active" : "admin-tab"} onClick={() => openAdminTab("admins")}>Админы <span>{admins.length}</span></button>
+          {isCloudSuperAdmin && <button type="button" role="tab" aria-selected={adminTab === "admins"} className={adminTab === "admins" ? "admin-tab active" : "admin-tab"} onClick={() => openAdminTab("admins")}>Админы <span>{admins.length}</span></button>}
         </div>
         {adminError && <p className="admin-error" role="alert">{adminError}</p>}
         {adminTab === "ideas" ? <div className="admin-list">
@@ -2500,12 +2510,12 @@ export default function Home() {
             <button className="danger-button" type="button" onClick={() => requestAccountDeletion(member)}>Удалить</button>
           </article>) : <p className="admin-empty">Пока нет аккаунтов.</p>}
         </div> : <div className="admin-list">
-          <p className="admin-explanation">Администраторы видят эту панель: проверяют идеи, удаляют аккаунты и выдают права другим. Назначай только тех, кому доверяешь.</p>
+          <p className="admin-explanation">Ты — супер-администратор. Только супер-администратор может выдавать и снимать права администратора. Остальные администраторы модерируют идеи и учеников, но не управляют администраторами.</p>
           <h3 className="admin-subtitle">Сейчас администраторы</h3>
           {adminsLoading ? <p className="admin-empty">Загружаю администраторов…</p> : admins.length ? admins.map((admin) => <article className="admin-list-row" key={admin.user_id}>
             <div className="admin-member-mark">{admin.display_name.slice(0, 1).toUpperCase()}</div>
-            <div className="admin-row-copy"><b>{admin.display_name}{admin.is_current_user ? " · это ты" : ""}</b><small>Администратор · {new Date(admin.created_at).toLocaleDateString("ru-RU")}</small></div>
-            {!admin.is_current_user && <button className="danger-button" type="button" disabled={adminActionId !== null} onClick={() => { void changeClassAdmin(admin.user_id, false); }}>{adminActionId === admin.user_id ? "Снимаю…" : "Снять права"}</button>}
+            <div className="admin-row-copy"><b>{admin.display_name}{admin.is_current_user ? " · это ты" : ""}</b><small>{admin.is_super_admin ? "Супер-администратор" : "Администратор"} · {new Date(admin.created_at).toLocaleDateString("ru-RU")}</small></div>
+            {!admin.is_super_admin && <button className="danger-button" type="button" disabled={adminActionId !== null} onClick={() => { void changeClassAdmin(admin.user_id, false); }}>{adminActionId === admin.user_id ? "Снимаю…" : "Снять права"}</button>}
           </article>) : <p className="admin-empty">Администраторов пока нет.</p>}
           <h3 className="admin-subtitle">Ученики</h3>
           {membersLoading ? <p className="admin-empty">Загружаю учеников…</p> : members.length ? members.map((member) => <article className="admin-list-row" key={member.user_id}>
