@@ -2,12 +2,15 @@
 
 import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
+import { Capacitor } from "@capacitor/core";
+import { Haptics, ImpactStyle } from "@capacitor/haptics";
 import { getSupabaseClient, hasSupabaseConfig } from "@/lib/supabase";
 
 type Section = "home" | "cards" | "activities" | "profile";
-type Idea = { id: string; title: string; details: string; category: string; votes: number; status: string; author: string; authorId?: string };
+type Idea = { id: string; title: string; details: string; category: string; votes: number; status: string; author: string; authorId?: string; createdAt?: string };
 type StoredIdea = Omit<Idea, "id"> & { id?: string };
-type CloudIdea = { id: string; title: string; details: string; category: string; votes: number; status: "pending" | "approved"; author_name: string; author_id: string };
+type CloudIdea = { id: string; title: string; details: string; category: string; votes: number; status: "pending" | "approved"; author_name: string; author_id: string; created_at?: string };
+type IdeaSort = "popular" | "new";
 type CloudMember = { user_id: string; display_name: string; created_at: string; post_count: number };
 type AdminTab = "ideas" | "accounts";
 type PendingAdminDelete = { kind: "idea" | "account"; id: string; label: string };
@@ -180,7 +183,12 @@ function readPortalAuthSalts(data: unknown) {
 }
 
 function fromCloudIdea(idea: CloudIdea): Idea {
-  return { id: idea.id, title: idea.title, details: idea.details, category: idea.category, votes: idea.votes, status: idea.status === "approved" ? "Одобрено" : "На проверке", author: idea.author_name, authorId: idea.author_id };
+  return { id: idea.id, title: idea.title, details: idea.details, category: idea.category, votes: idea.votes, status: idea.status === "approved" ? "Одобрено" : "На проверке", author: idea.author_name, authorId: idea.author_id, createdAt: idea.created_at };
+}
+
+function triggerPressHaptic() {
+  if (!Capacitor.isNativePlatform()) return;
+  void Haptics.impact({ style: ImpactStyle.Light }).catch(() => undefined);
 }
 
 function fromCardQuestion(row: CardQuestionRow): Flashcard {
@@ -266,6 +274,7 @@ export default function Home() {
   const [ideaTitle, setIdeaTitle] = useState("");
   const [ideaDetails, setIdeaDetails] = useState("");
   const [ideas, setIdeas] = useState<Idea[]>([]);
+  const [ideaSort, setIdeaSort] = useState<IdeaSort>("popular");
   const [voted, setVoted] = useState<string[]>([]);
   const [decks, setDecks] = useState<CardDeck[]>(deckCatalog.map((deck) => ({ ...deck, cards: [] })));
   const [cardBankLoaded, setCardBankLoaded] = useState(false);
@@ -591,7 +600,7 @@ export default function Home() {
     };
     const refreshIdeas = async () => {
       const { data, error } = await client.from("class_ideas")
-        .select("id,title,details,category,author_name,status,votes,author_id")
+        .select("id,title,details,category,author_name,status,votes,author_id,created_at")
         .order("created_at", { ascending: false });
       if (error) { showCloudError(); return; }
       if (!cancelled) setIdeas(((data ?? []) as CloudIdea[]).map(fromCloudIdea));
@@ -656,7 +665,7 @@ export default function Home() {
       }
 
       const { data: initialRemoteRows, error: ideasError } = await client.from("class_ideas")
-        .select("id,title,details,category,author_name,status,votes,author_id")
+        .select("id,title,details,category,author_name,status,votes,author_id,created_at")
         .order("created_at", { ascending: false });
       if (ideasError) { showCloudError(); return; }
       let remoteRows = initialRemoteRows;
@@ -679,7 +688,7 @@ export default function Home() {
         );
         if (error) { showCloudError(); return; }
         const refreshed = await client.from("class_ideas")
-          .select("id,title,details,category,author_name,status,votes,author_id")
+          .select("id,title,details,category,author_name,status,votes,author_id,created_at")
           .order("created_at", { ascending: false });
         if (refreshed.error) { showCloudError(); return; }
         remoteRows = refreshed.data;
@@ -895,7 +904,7 @@ export default function Home() {
     setIdeaSubmitting(true);
     try {
       // The database stores the legacy category name; the interface always shows it as «15 минут».
-      const idea: Idea = { id: randomUuid(), title: ideaTitle.trim(), details: ideaDetails.trim(), category: "15 минутка", votes: 0, status: "На проверке", author: (nickname || "Пользователь").slice(0, 20) };
+      const idea: Idea = { id: randomUuid(), title: ideaTitle.trim(), details: ideaDetails.trim(), category: "15 минутка", votes: 0, status: "На проверке", author: (nickname || "Пользователь").slice(0, 20), createdAt: new Date().toISOString() };
       const client = getSupabaseClient();
       if (client) {
         if (!cloudReady) { setCloudError("Общее хранилище ещё подключается. Попробуй отправить идею через секунду."); return; }
@@ -908,7 +917,7 @@ export default function Home() {
           category: idea.category,
           author_name: idea.author,
           author_id: userData.user.id,
-        }).select("id,title,details,category,author_name,status,votes,author_id").single();
+        }).select("id,title,details,category,author_name,status,votes,author_id,created_at").single();
         if (error || !data) { setCloudError("Не удалось сохранить идею в общее хранилище. Попробуй ещё раз."); return; }
         setIdeas((current) => [fromCloudIdea(data as CloudIdea), ...current.filter((item) => item.id !== idea.id)]);
       } else {
@@ -1061,7 +1070,7 @@ export default function Home() {
             setAdminError("Не удалось удалить аккаунт. Возможно, это администратор. Попробуй ещё раз позже.");
           } else {
             setMembers((current) => current.filter((member) => member.user_id !== target.id));
-            const refreshed = await client.from("class_ideas").select("id,title,details,category,author_name,status,votes,author_id").order("created_at", { ascending: false });
+            const refreshed = await client.from("class_ideas").select("id,title,details,category,author_name,status,votes,author_id,created_at").order("created_at", { ascending: false });
             if (!refreshed.error) setIdeas(((refreshed.data ?? []) as CloudIdea[]).map(fromCloudIdea));
             const { data: refreshedLeaderboard, error: leaderboardRefreshError } = await client.rpc("get_class_card_leaderboard");
             if (!leaderboardRefreshError && Array.isArray(refreshedLeaderboard)) setLeaderboard(refreshedLeaderboard as LeaderboardEntry[]);
@@ -1518,6 +1527,10 @@ export default function Home() {
     : deckCatalog[pendingDeckIndex]?.count ?? 260;
   const pendingSessionOptions = getSessionLengthOptions(pendingDeckRemaining);
   const visibleIdeas = ideas.filter(isFifteenMinuteIdea);
+  const sortedVisibleIdeas = [...visibleIdeas].sort((a, b) => {
+    if (ideaSort === "popular") return b.votes - a.votes;
+    return (b.createdAt ?? "").localeCompare(a.createdAt ?? "");
+  });
   const normalizedNickname = nickname.trim().toLocaleLowerCase("ru-RU");
   const myIdeas = visibleIdeas.filter((idea) => {
     const sameAuthor = idea.author.trim().toLocaleLowerCase("ru-RU") === normalizedNickname;
@@ -1540,6 +1553,10 @@ export default function Home() {
   const memberRank = memberProfile ? getCardRank(memberProfile.card_points) : null;
   const activeNavIndex = Math.max(0, navigationItems.findIndex(([key]) => key === section));
   const submittedCurrentQuestion = selectedAnswers[questionIndex];
+  const dailyCompleted = daily.answered >= DAILY_GOAL;
+  const dailyProgress = Math.min(100, (daily.answered / DAILY_GOAL) * 100);
+  const continueDeckIndex = decks.findIndex((deck) => !cardBankLoaded || deck.cards.length > 0);
+  const continueDeckLabel = continueDeckIndex >= 0 ? `Продолжить: ${decks[continueDeckIndex].title}` : "Все наборы пройдены";
 
   useEffect(() => {
     const client = getSupabaseClient();
@@ -1776,6 +1793,7 @@ export default function Home() {
       activePointerId = event.pointerId;
       startX = event.clientX;
       startY = event.clientY;
+      triggerPressHaptic();
     }
 
     function handlePointerMove(event: PointerEvent) {
@@ -1981,7 +1999,16 @@ export default function Home() {
 
   const recoveryModal = recoveryCodeToShow ? <div className="modal-backdrop"><section className="modal recovery-modal" role="dialog" aria-modal="true" aria-labelledby="recovery-title" data-modal="recovery"><h2 id="recovery-title">Код восстановления</h2><p>Сохрани его: после закрытия посмотреть код будет нельзя. Он понадобится, если забудешь пароль.</p><code>{recoveryCodeToShow}</code><div className="recovery-actions"><button type="button" className={recoveryCopied ? "copy-code-button copied" : "copy-code-button"} onClick={() => { void copyRecoveryCode(); }} aria-live="polite">{recoveryCopied ? "Скопировано" : "Скопировать код"}</button><button className="primary-button" type="button" onClick={() => { setRecoveryCodeToShow(""); setRecoveryCopied(false); }}>Сохранил, продолжить</button></div></section></div> : null;
 
-  if (!authReady) return <main className="mobile-app auth-loading" aria-label="Загрузка"/>;
+  if (!authReady) return (
+    <main className="mobile-app auth-loading" role="status" aria-live="polite" aria-label="Загрузка портала «Класс 6Б»">
+      <div className="loading-card">
+        <Image className="loading-logo" src={publicAsset("/icon-192.png")} width={76} height={76} alt="" priority unoptimized />
+        <b>Класс 6Б</b>
+        <span>Загружаем портал…</span>
+        <div className="loading-dots" aria-hidden="true"><i/><i/><i/></div>
+      </div>
+    </main>
+  );
 
   if (!isAuthenticated) return (
     <main className="mobile-app auth-page">
@@ -2027,10 +2054,30 @@ export default function Home() {
         <button className="top-settings" onClick={() => setShowSettings(true)} aria-label="Настройки" title="Настройки"><Icon name="settings"/></button>
       </header>
 
-      <section className="accent-heading">
-        {pageTitle[section] && <h1>{pageTitle[section]}</h1>}
-        <p>{section === "home" ? "Карточки, идеи на 15 минут и твой профиль" : section === "cards" ? "Выбери тему и проверь себя" : section === "activities" ? "Короткие игры и занятия без подготовки" : "Твои идеи и поддержка других"}</p>
-      </section>
+      {section === "home" ? (
+        <section className="accent-heading home-hero" aria-labelledby="home-hero-title">
+          <div className="hero-top">
+            <div>
+              <h1 id="home-hero-title">Что сегодня?</h1>
+              <p>Карточки, идеи на 15 минут и твой профиль</p>
+            </div>
+            <span className="hero-streak">Серия: {dayCountLabel(daily.streak)}</span>
+          </div>
+          <div className="hero-goal">
+            <div className="hero-goal-row"><span>{dailyCompleted ? "Цель на сегодня выполнена" : "Цель на сегодня"}</span><b>{Math.min(daily.answered, DAILY_GOAL)} из {DAILY_GOAL}</b></div>
+            <div className="hero-progress" role="progressbar" aria-label="Цель на сегодня" aria-valuemin={0} aria-valuemax={DAILY_GOAL} aria-valuenow={Math.min(daily.answered, DAILY_GOAL)}><span style={{ width: `${dailyProgress}%` }}/></div>
+          </div>
+          <button type="button" className="hero-continue" onClick={() => { if (continueDeckIndex >= 0) openDeckOptions(continueDeckIndex, true); else navigateFromBottomBar("cards"); }}>
+            <span>{continueDeckLabel}</span>
+            <span aria-hidden="true">→</span>
+          </button>
+        </section>
+      ) : (
+        <section className="accent-heading">
+          <h1>{pageTitle[section]}</h1>
+          <p>{section === "cards" ? "Выбери тему и проверь себя" : section === "activities" ? "Короткие игры и занятия без подготовки" : "Твои идеи и поддержка других"}</p>
+        </section>
+      )}
 
       <div className={`screen-content ${navDirection === "forward" ? "slide-from-right" : "slide-from-left"}`} key={section}>
         {cloudError && <p className="error-message" role="alert">{cloudError}</p>}
@@ -2048,7 +2095,7 @@ export default function Home() {
                 <button type="button" className="suggest-plus" aria-label="Предложить идею" title="Предложить идею" onClick={() => setShowForm(true)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
               </div>
             </div>
-            {visibleIdeas.length ? <div className="home-ideas">{visibleIdeas.slice(0, 3).map((idea) => <button type="button" className="glass-row home-idea-row" key={idea.id} onClick={() => navigateFromBottomBar("activities")}><span className="row-copy"><b>{idea.title}</b><small>{ideaCategoryLabel(idea.category)} · {idea.status}</small></span><span className="row-action">Открыть</span></button>)}</div> : <EmptyState description="Добавь первую идею для 15 минут." illustrate={false}/>}
+            {visibleIdeas.length ? <div className="home-ideas">{sortedVisibleIdeas.slice(0, 3).map((idea) => <button type="button" className="glass-row home-idea-row" key={idea.id} onClick={() => navigateFromBottomBar("activities")}><span className="row-copy"><b>{idea.title}</b><small>{ideaCategoryLabel(idea.category)} · {idea.status}</small></span><span className="row-action">Открыть</span></button>)}</div> : <EmptyState description="Добавь первую идею для 15 минут." illustrate={false}/>}
           </section>
         </>}
 
@@ -2148,7 +2195,7 @@ export default function Home() {
           )}
         </section>}
 
-        {section === "activities" && <section className="content-section"><div className="section-title"><div><b>Идеи для 15 минут</b><small>{visibleIdeas.length ? "Выбирай и поддерживай идеи" : "Предложи короткую игру или занятие"}</small></div><button type="button" className="suggest-plus" aria-label="Предложить идею" title="Предложить идею" onClick={() => setShowForm(true)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></div>{visibleIdeas.length ? <div className="idea-list">{visibleIdeas.map(renderIdeaCard)}</div> : <EmptyState description="Добавь короткую игру или занятие."/>}</section>}
+        {section === "activities" && <section className="content-section"><div className="section-title"><div><b>Идеи для 15 минут</b><small>{visibleIdeas.length ? "Выбирай и поддерживай идеи" : "Предложи короткую игру или занятие"}</small></div><button type="button" className="suggest-plus" aria-label="Предложить идею" title="Предложить идею" onClick={() => setShowForm(true)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></div>{visibleIdeas.length > 1 && <div className="idea-sort" role="group" aria-label="Сортировка идей"><span className="idea-sort-label">Сортировка</span><div className="idea-sort-tabs"><button type="button" aria-pressed={ideaSort === "popular"} className={ideaSort === "popular" ? "idea-sort-tab active" : "idea-sort-tab"} onClick={() => setIdeaSort("popular")}>Популярные</button><button type="button" aria-pressed={ideaSort === "new"} className={ideaSort === "new" ? "idea-sort-tab active" : "idea-sort-tab"} onClick={() => setIdeaSort("new")}>Новые</button></div></div>}{visibleIdeas.length ? <div className="idea-list">{sortedVisibleIdeas.map(renderIdeaCard)}</div> : <EmptyState description="Добавь короткую игру или занятие."/>}</section>}
 
         {section === "profile" && <section className="content-section profile-section">
           <div className="profile-summary">
