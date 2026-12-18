@@ -32,6 +32,7 @@ jobs:
           NEXT_PUBLIC_SUPABASE_URL: 'https://eytvzsdbusoqawwnkcoc.supabase.co'
           NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_QEuzUN-pAoerpNkzzpKUkQ_HHWNCweh'
           NEXT_PUBLIC_BASE_PATH: /${{ github.event.repository.name }}
+          NEXT_PUBLIC_BUILD_ID: ${{ github.sha }}
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v4
         with:

@@ -37,6 +37,9 @@ yarn-error.log*
 # vercel
 .vercel
 
+# generated build version for the update check
+/public/version.json
+
 # typescript
 *.tsbuildinfo
 next-env.d.ts

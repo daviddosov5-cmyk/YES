@@ -12,7 +12,8 @@ type StoredIdea = Omit<Idea, "id"> & { id?: string };
 type CloudIdea = { id: string; title: string; details: string; category: string; votes: number; status: "pending" | "approved"; author_name: string; author_id: string; created_at?: string };
 type IdeaSort = "popular" | "new";
 type CloudMember = { user_id: string; display_name: string; created_at: string; post_count: number };
-type AdminTab = "ideas" | "accounts";
+type CloudAdmin = { user_id: string; display_name: string; created_at: string; is_current_user: boolean };
+type AdminTab = "ideas" | "accounts" | "admins";
 type PendingAdminDelete = { kind: "idea" | "account"; id: string; label: string };
 type Flashcard = { id: string; prompt: string; options: string[]; explanation: string; topic: string };
 type CardDeck = { subject: string; title: string; count: number; cards: Flashcard[] };
@@ -37,6 +38,8 @@ const DAILY_GOAL = 10;
 
 const publicBasePath = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
 const publicAsset = (path: string) => `${publicBasePath}${path}`;
+const appBuildId = process.env.NEXT_PUBLIC_APP_BUILD_ID ?? "";
+const publicSiteUrl = "https://daviddosov5-cmyk.github.io/YES/";
 const cardRanks = [
   { name: "Новичок", minPoints: 0 },
   { name: "Искатель", minPoints: 10 },
@@ -199,6 +202,9 @@ const deckCatalog: { subject: string; title: string; count: number }[] = [
   { subject: "math", title: "Математика", count: 260 },
   { subject: "russian", title: "Русский язык", count: 260 },
   { subject: "english", title: "Английский язык", count: 260 },
+  { subject: "kazakh", title: "Казахский язык", count: 50 },
+  { subject: "history_kz", title: "История Казахстана", count: 50 },
+  { subject: "world_history", title: "Всемирная история", count: 50 },
 ];
 
 function shuffleCards(cards: Flashcard[]) {
@@ -232,7 +238,15 @@ function isFifteenMinuteIdea(idea: Idea) {
 }
 
 function subjectLabel(subject: string) {
-  return subject === "math" ? "Математика" : subject === "russian" ? "Русский язык" : "Английский язык";
+  const labels: Record<string, string> = {
+    math: "Математика",
+    russian: "Русский язык",
+    english: "Английский язык",
+    kazakh: "Казахский язык",
+    history_kz: "История Казахстана",
+    world_history: "Всемирная история",
+  };
+  return labels[subject] ?? "Карточки";
 }
 
 function Icon({ name }: { name: IconName }) {
@@ -266,6 +280,10 @@ export default function Home() {
   const [members, setMembers] = useState<CloudMember[]>([]);
   const [membersLoading, setMembersLoading] = useState(false);
   const [adminError, setAdminError] = useState("");
+  const [admins, setAdmins] = useState<CloudAdmin[]>([]);
+  const [adminsLoading, setAdminsLoading] = useState(false);
+  const [adminActionId, setAdminActionId] = useState<string | null>(null);
+  const [updateInfo, setUpdateInfo] = useState<{ buildId: string } | null>(null);
   const [pendingAdminDelete, setPendingAdminDelete] = useState<PendingAdminDelete | null>(null);
   const [adminActionLoading, setAdminActionLoading] = useState(false);
   const [confirmAction, setConfirmAction] = useState<UserConfirmAction | null>(null);
@@ -538,6 +556,50 @@ export default function Home() {
   }, [authReady, pressEffects]);
 
   useEffect(() => {
+    if (!appBuildId) return;
+
+    let cancelled = false;
+    const checkForUpdate = async () => {
+      try {
+        const response = await fetch(`${publicAsset("/version.json")}?t=${Date.now()}`, { cache: "no-store" });
+        if (!response.ok) return;
+        const data = await response.json() as { buildId?: unknown };
+        if (cancelled || typeof data.buildId !== "string" || !data.buildId) return;
+        const remoteBuildId = data.buildId;
+        if (remoteBuildId !== appBuildId) {
+          setUpdateInfo((current) => (current?.buildId === remoteBuildId ? current : { buildId: remoteBuildId }));
+        }
+      } catch {
+        // Offline or version.json is missing — the current version keeps working.
+      }
+    };
+
+    void checkForUpdate();
+    const timer = window.setInterval(() => { void checkForUpdate(); }, 60_000);
+    const checkWhenVisible = () => { if (document.visibilityState === "visible") void checkForUpdate(); };
+    const checkWhenOnline = () => { void checkForUpdate(); };
+    document.addEventListener("visibilitychange", checkWhenVisible);
+    window.addEventListener("online", checkWhenOnline);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", checkWhenVisible);
+      window.removeEventListener("online", checkWhenOnline);
+    };
+  }, []);
+
+  function applyUpdate() {
+    if (!updateInfo) return;
+    if (Capacitor.isNativePlatform()) {
+      window.open(publicSiteUrl, "_system");
+      return;
+    }
+    const url = new URL(window.location.href);
+    url.searchParams.set("v", updateInfo.buildId);
+    window.location.replace(url.toString());
+  }
+
+  useEffect(() => {
     const client = getSupabaseClient();
     if (!authReady || !isAuthenticated || !client) return;
 
@@ -584,6 +646,9 @@ export default function Home() {
       setMemberProfileError("");
       setLeaderboard([]);
       setWeeklyLeaderboard([]);
+      setMembers([]);
+      setAdmins([]);
+      setAdminError("");
       setAuthMode("register");
       setAuthLogin("");
       setAuthPassword("");
@@ -1018,6 +1083,68 @@ export default function Home() {
     }
   }
 
+  async function loadClassAdmins() {
+    const client = getSupabaseClient();
+    if (!client || !isCloudAdmin || !lockAction("load-class-admins")) {
+      if (!client || !isCloudAdmin) setAdminError("Список администраторов доступен только администратору при подключённом хранилище.");
+      return;
+    }
+    setAdminsLoading(true);
+    setAdminError("");
+    try {
+      const { data, error } = await client.rpc("admin_list_class_admins");
+      if (error) {
+        setAdminError("Не удалось загрузить администраторов. Попроси обновить базу в Supabase и попробуй ещё раз.");
+      } else {
+        setAdmins((data ?? []) as CloudAdmin[]);
+        setAdminError("");
+      }
+    } catch {
+      setAdminError("Не удалось загрузить администраторов. Проверь подключение и попробуй ещё раз.");
+    } finally {
+      setAdminsLoading(false);
+      unlockAction("load-class-admins");
+    }
+  }
+
+  function openAdminTab(tab: AdminTab) {
+    setAdminTab(tab);
+    setAdminError("");
+    if (tab === "accounts") void loadClassMembers();
+    if (tab === "admins") {
+      void loadClassMembers();
+      void loadClassAdmins();
+    }
+  }
+
+  async function changeClassAdmin(targetUserId: string, makeAdmin: boolean) {
+    const client = getSupabaseClient();
+    if (!client || !isCloudAdmin || adminActionId !== null || !lockAction("toggle-class-admin")) return;
+    setAdminActionId(targetUserId);
+    setAdminError("");
+    try {
+      const { data, error } = await client.rpc("admin_set_class_admin", {
+        target_user_id: targetUserId,
+        make_admin: makeAdmin,
+      });
+      if (error || data !== true) {
+        setAdminError("Не удалось изменить права. Убедись, что в Supabase применена последняя миграция, и попробуй ещё раз.");
+      } else {
+        const [membersResult, adminsResult] = await Promise.all([
+          client.rpc("admin_list_class_members"),
+          client.rpc("admin_list_class_admins"),
+        ]);
+        if (!membersResult.error) setMembers((membersResult.data ?? []) as CloudMember[]);
+        if (!adminsResult.error) setAdmins((adminsResult.data ?? []) as CloudAdmin[]);
+      }
+    } catch {
+      setAdminError("Не удалось изменить права. Проверь подключение и попробуй ещё раз.");
+    } finally {
+      setAdminActionId(null);
+      unlockAction("toggle-class-admin");
+    }
+  }
+
   function openAdminPanel() {
     if (!isCloudAdmin) return;
     setAdminTab("ideas");
@@ -1388,6 +1515,7 @@ export default function Home() {
   }
 
   function closeTopModal() {
+    if (updateInfo) return true;
     if (pendingAdminDelete) {
       if (!adminActionLoading) setPendingAdminDelete(null);
       return true;
@@ -2039,19 +2167,35 @@ export default function Home() {
 
   const recoveryModal = recoveryCodeToShow ? <div className="modal-backdrop"><section className="modal recovery-modal" role="dialog" aria-modal="true" aria-labelledby="recovery-title" data-modal="recovery"><h2 id="recovery-title">Код восстановления</h2><p>Сохрани его: после закрытия посмотреть код будет нельзя. Он понадобится, если забудешь пароль.</p><code>{recoveryCodeToShow}</code><div className="recovery-actions"><button type="button" className={recoveryCopied ? "copy-code-button copied" : "copy-code-button"} onClick={() => { void copyRecoveryCode(); }} aria-live="polite">{recoveryCopied ? "Скопировано" : "Скопировать код"}</button><button className="primary-button" type="button" onClick={() => { setRecoveryCodeToShow(""); setRecoveryCopied(false); }}>Сохранил, продолжить</button></div></section></div> : null;
 
+  const updateOverlay = updateInfo ? (
+    <div className="modal-backdrop update-gate" data-update-gate>
+      <section className="modal update-modal" role="alertdialog" aria-modal="true" aria-labelledby="update-gate-title" aria-describedby="update-gate-copy">
+        <span className="update-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 19V5M6 11l6-6 6 6"/></svg></span>
+        <h2 id="update-gate-title">Вышла новая версия</h2>
+        <p id="update-gate-copy">Эта версия приложения устарела. Пока обновление не установлено, пользоваться «Класс 6Б» нельзя.</p>
+        <p className="modal-note">На сайте страница обновится сама. Для Android скачай и установи новый APK у администратора или открой сайт.</p>
+        <button type="button" className="primary-button" autoFocus onClick={applyUpdate}>Обновить</button>
+      </section>
+    </div>
+  ) : null;
+
   if (!authReady) return (
-    <main className="mobile-app auth-loading" role="status" aria-live="polite" aria-label="Загрузка портала «Класс 6Б»">
-      <div className="loading-card">
-        <Image className="loading-logo" src={publicAsset("/icon-192.png")} width={76} height={76} alt="" priority unoptimized />
-        <b>Класс 6Б</b>
-        <span>Загружаем портал…</span>
-        <div className="loading-dots" aria-hidden="true"><i/><i/><i/></div>
-      </div>
-    </main>
+    <>
+      <main className="mobile-app auth-loading" role="status" aria-live="polite" aria-label="Загрузка портала «Класс 6Б»">
+        <div className="loading-card">
+          <Image className="loading-logo" src={publicAsset("/icon-192.png")} width={76} height={76} alt="" priority unoptimized />
+          <b>Класс 6Б</b>
+          <span>Загружаем портал…</span>
+          <div className="loading-dots" aria-hidden="true"><i/><i/><i/></div>
+        </div>
+      </main>
+      {updateOverlay}
+    </>
   );
 
   if (!isAuthenticated) return (
-    <main className="mobile-app auth-page">
+    <>
+      <main className="mobile-app auth-page">
       <section className={authMode === "register" ? "auth-main auth-main-register" : "auth-main"}>
         <div className="auth-heading">
           <div className="auth-brand">
@@ -2081,10 +2225,13 @@ export default function Home() {
         </form>
       </section>
       {recoveryModal}
+      {updateOverlay}
     </main>
+    </>
   );
 
   return (
+    <>
     <main className={quizActive ? "mobile-app quiz-active" : "mobile-app"}>
       <header className="profile-bar">
         <div className="identity-button">
@@ -2324,7 +2471,7 @@ export default function Home() {
           <section className="sett-group" aria-labelledby="settings-account-label">
             <h3 className="sett-label" id="settings-account-label">Аккаунт</h3>
             <div className="sett-card sett-card-list">
-              {canModerate && <button type="button" className="sett-link" onClick={openAdminPanel}><span className="sett-icon" aria-hidden="true"><b>A</b></span><span className="sett-copy"><b>Админка</b><small>Идеи и аккаунты учеников</small></span><span className="sett-chevron" aria-hidden="true">›</span></button>}
+              {canModerate && <button type="button" className="sett-link" onClick={openAdminPanel}><span className="sett-icon" aria-hidden="true"><b>A</b></span><span className="sett-copy"><b>Админка</b><small>Идеи, ученики и администраторы</small></span><span className="sett-chevron" aria-hidden="true">›</span></button>}
               <button type="button" className="sett-link danger" onClick={requestLogout}><span className="sett-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M10 5H7a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h3"/><path d="M15 8l4 4-4 4M19 12H9"/></svg></span><span className="sett-copy"><b>Выйти из аккаунта</b><small>Понадобится логин и пароль</small></span><span className="sett-chevron" aria-hidden="true">›</span></button>
             </div>
           </section>
@@ -2335,8 +2482,9 @@ export default function Home() {
         <button type="button" className="modal-close" onClick={() => setShowAdminPanel(false)}>Закрыть</button>
         <div className="admin-panel-heading"><div><span className="admin-eyebrow">МОДЕРАЦИЯ ПОРТАЛА</span><h2 id="admin-panel-title">Админка</h2></div><span className="admin-shield">A</span></div>
         <div className="admin-tabs" role="tablist" aria-label="Разделы админки">
-          <button type="button" role="tab" aria-selected={adminTab === "ideas"} className={adminTab === "ideas" ? "admin-tab active" : "admin-tab"} onClick={() => { setAdminTab("ideas"); setAdminError(""); }}>Идеи <span>{visibleIdeas.length}</span></button>
-          <button type="button" role="tab" aria-selected={adminTab === "accounts"} className={adminTab === "accounts" ? "admin-tab active" : "admin-tab"} onClick={() => { setAdminTab("accounts"); void loadClassMembers(); }}>Аккаунты <span>{members.length}</span></button>
+          <button type="button" role="tab" aria-selected={adminTab === "ideas"} className={adminTab === "ideas" ? "admin-tab active" : "admin-tab"} onClick={() => openAdminTab("ideas")}>Идеи <span>{visibleIdeas.length}</span></button>
+          <button type="button" role="tab" aria-selected={adminTab === "accounts"} className={adminTab === "accounts" ? "admin-tab active" : "admin-tab"} onClick={() => openAdminTab("accounts")}>Ученики <span>{members.length}</span></button>
+          <button type="button" role="tab" aria-selected={adminTab === "admins"} className={adminTab === "admins" ? "admin-tab active" : "admin-tab"} onClick={() => openAdminTab("admins")}>Админы <span>{admins.length}</span></button>
         </div>
         {adminError && <p className="admin-error" role="alert">{adminError}</p>}
         {adminTab === "ideas" ? <div className="admin-list">
@@ -2344,13 +2492,27 @@ export default function Home() {
             <div className="admin-row-copy"><small>{ideaCategoryLabel(idea.category)} · {idea.author} · {idea.status}</small><b>{idea.title}</b>{idea.details && <small>{idea.details}</small>}</div>
             <button className="danger-button" type="button" onClick={() => requestIdeaDeletion(idea)}>Удалить</button>
           </article>) : <p className="admin-empty">Идей пока нет.</p>}
-        </div> : <div className="admin-list">
-          <p className="admin-explanation">Это аккаунты устройств в общем хранилище. Удаление уберёт их идеи и голоса; локальный вход с чужого устройства не удаляется.</p>
+        </div> : adminTab === "accounts" ? <div className="admin-list">
+          <p className="admin-explanation">Это аккаунты устройств в общем хранилище. Удаление уберёт их идеи и голоса; локальный вход с чужого устройства не удаляется. Выдать права администратора можно на вкладке «Админы».</p>
           {membersLoading ? <p className="admin-empty">Загружаю аккаунты…</p> : members.length ? members.map((member) => <article className="admin-list-row" key={member.user_id}>
             <div className="admin-member-mark">{member.display_name.slice(0, 1).toUpperCase()}</div>
             <div className="admin-row-copy"><b>{member.display_name}</b><small>{ideaCountLabel(member.post_count)} · {new Date(member.created_at).toLocaleDateString("ru-RU")}</small></div>
             <button className="danger-button" type="button" onClick={() => requestAccountDeletion(member)}>Удалить</button>
           </article>) : <p className="admin-empty">Пока нет аккаунтов.</p>}
+        </div> : <div className="admin-list">
+          <p className="admin-explanation">Администраторы видят эту панель: проверяют идеи, удаляют аккаунты и выдают права другим. Назначай только тех, кому доверяешь.</p>
+          <h3 className="admin-subtitle">Сейчас администраторы</h3>
+          {adminsLoading ? <p className="admin-empty">Загружаю администраторов…</p> : admins.length ? admins.map((admin) => <article className="admin-list-row" key={admin.user_id}>
+            <div className="admin-member-mark">{admin.display_name.slice(0, 1).toUpperCase()}</div>
+            <div className="admin-row-copy"><b>{admin.display_name}{admin.is_current_user ? " · это ты" : ""}</b><small>Администратор · {new Date(admin.created_at).toLocaleDateString("ru-RU")}</small></div>
+            {!admin.is_current_user && <button className="danger-button" type="button" disabled={adminActionId !== null} onClick={() => { void changeClassAdmin(admin.user_id, false); }}>{adminActionId === admin.user_id ? "Снимаю…" : "Снять права"}</button>}
+          </article>) : <p className="admin-empty">Администраторов пока нет.</p>}
+          <h3 className="admin-subtitle">Ученики</h3>
+          {membersLoading ? <p className="admin-empty">Загружаю учеников…</p> : members.length ? members.map((member) => <article className="admin-list-row" key={member.user_id}>
+            <div className="admin-member-mark">{member.display_name.slice(0, 1).toUpperCase()}</div>
+            <div className="admin-row-copy"><b>{member.display_name}</b><small>{ideaCountLabel(member.post_count)} · {new Date(member.created_at).toLocaleDateString("ru-RU")}</small></div>
+            <button className="admin-grant-button" type="button" disabled={adminActionId !== null} onClick={() => { void changeClassAdmin(member.user_id, true); }}>{adminActionId === member.user_id ? "Назначаю…" : "Сделать админом"}</button>
+          </article>) : <p className="admin-empty">Других учеников пока нет.</p>}
         </div>}
       </section></div>}
 
@@ -2376,5 +2538,7 @@ export default function Home() {
 
       {recoveryModal}
     </main>
+    {updateOverlay}
+    </>
   );
 }
