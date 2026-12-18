@@ -216,7 +216,9 @@ button:focus-visible, a:focus-visible, [role="button"]:focus-visible, [role="tab
 .idea-comment-form-footer button { min-height: 40px; padding: 0 14px; border: 0; border-radius: 10px; background: var(--accent); color: #fff; font-size: 11px; font-weight: 700; }
 .idea-comment-form-footer button:disabled { opacity: .55; cursor: default; }
 .idea-comment-form .error-message { margin: 0; }
-.idea-status { color: var(--accent-dark) !important; }
+.idea-row .row-copy .idea-status { display: inline-flex; align-items: center; width: fit-content; padding: 3px 9px; border: 1px solid rgba(112,97,216,.2); border-radius: 999px; background: var(--accent-wash); color: var(--accent-dark); font-size: 10px; font-weight: 700; line-height: 1.25; }
+.idea-row .row-copy .idea-status.pending { border-color: rgba(191,133,48,.28); background: rgba(191,133,48,.12); color: #8f6016; }
+html[data-theme="dark"] .idea-row .row-copy .idea-status.pending { border-color: rgba(232,185,112,.28); background: rgba(232,185,112,.14); color: #eccb93; }
 .profile-section > .section-title { margin-top: 22px; }
 .profile-summary { margin: 0 0 18px; padding: 17px; border: 1px solid var(--glass-rim); border-radius: 18px; background: linear-gradient(145deg, rgba(255,255,255,.56), rgba(246,244,255,.30)); box-shadow: var(--shadow-panel); -webkit-backdrop-filter: blur(var(--glass-blur-lg)) saturate(170%); backdrop-filter: blur(var(--glass-blur-lg)) saturate(170%); }
 .profile-person { display: flex; align-items: center; gap: 11px; }
@@ -305,7 +307,12 @@ button:focus-visible, a:focus-visible, [role="button"]:focus-visible, [role="tab
 .modal input, .modal textarea, .modal select { display: block; width: 100%; margin-top: 6px; padding: 11px; border: 1px solid var(--line); border-radius: 9px; outline: none; background: rgba(255,255,255,.8); color: var(--ink); font-size: 11px; }
 .modal textarea { min-height: 82px; resize: vertical; }
 .modal input:focus, .modal textarea:focus, .modal select:focus { border-color: #8779e4; box-shadow: 0 0 0 3px rgba(112,97,216,.12); }
-.modal-close { display: block; margin: 0 0 15px auto; border: 0; background: transparent; color: var(--muted); font-size: 10px; }
+.modal-close { display: flex; align-items: center; gap: 5px; width: fit-content; min-height: 34px; margin: 0 0 12px auto; padding: 0 12px; border: 1px solid var(--line); border-radius: 11px; background: rgba(255,255,255,.34); color: var(--muted); font-size: 10px; font-weight: 700; }
+.modal-close::before { content: "×"; font-size: 16px; font-weight: 500; line-height: 1; }
+.modal-close:hover { border-color: rgba(112,97,216,.28); background: rgba(255,255,255,.56); color: var(--ink); }
+.modal-close:focus-visible { outline: 3px solid rgba(142,124,240,.4); outline-offset: 2px; }
+html[data-theme="dark"] .modal-close { background: rgba(255,255,255,.05); color: #bdb7cf; }
+html[data-theme="dark"] .modal-close:hover { background: rgba(255,255,255,.1); color: var(--ink); }
 .modal-note { color: var(--muted); font-size: 10px; line-height: 1.45; }
 .session-modal > .modal-note { margin: -7px 0 14px; }
 .session-modal .session-error { margin: 0 0 6px; font-size: 12px; line-height: 1.45; }
@@ -380,7 +387,13 @@ button:focus-visible, a:focus-visible, [role="button"]:focus-visible, [role="tab
 .admin-error { margin: 12px 0 0; padding: 10px 11px; border: 1px solid rgba(193,77,77,.2); border-radius: 10px; background: rgba(193,77,77,.08); color: #a73f45; font-size: 10px; line-height: 1.45; }
 .confirm-layer { z-index: 11; }
 .confirm-modal { width: min(100%, 360px); text-align: center; }
-.confirm-modal .modal-close { position: absolute; top: 12px; right: 14px; }
+.confirm-actions { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: 8px; margin-top: 14px; }
+.confirm-cancel-button { min-height: 42px; border: 1px solid var(--line); border-radius: 11px; background: rgba(255,255,255,.34); color: var(--ink); font-size: 11px; font-weight: 700; }
+.confirm-cancel-button:hover { background: rgba(255,255,255,.56); }
+.confirm-cancel-button:disabled { opacity: .6; cursor: wait; }
+.confirm-actions .danger-confirm-button, .confirm-actions .primary-button { margin-top: 0; min-height: 42px; }
+html[data-theme="dark"] .confirm-cancel-button { background: rgba(255,255,255,.05); }
+html[data-theme="dark"] .confirm-cancel-button:hover { background: rgba(255,255,255,.1); }
 .delete-mark { width: 42px; height: 42px; display: grid; place-items: center; margin: 8px auto 12px; border-radius: 15px; background: rgba(193,77,77,.1); color: #a73f45; font-size: 19px; font-weight: 800; }
 .confirm-modal h2 { margin-bottom: 9px; }
 .confirm-modal p { margin: 7px 0; color: var(--muted); font-size: 11px; line-height: 1.5; }
@@ -569,6 +582,13 @@ html[data-theme="dark"] .bottom-tab.active { background: transparent; color: #de
   .auth-main { gap: 11px; padding-top: 9px; }
   .auth-form { gap: 9px; padding: 13px; }
   .auth-form input { height: 44px; }
+  .screen-heading { margin-bottom: 10px; }
+  .home-summary { gap: 8px; padding: 11px; }
+  .home-stat { padding: 8px 10px; }
+  .home-continue { min-height: 44px; }
+  .home-quick { gap: 8px; margin-top: 8px; }
+  .home-quick-tile { min-height: 64px; padding: 8px 11px; }
+  .home-quick-wide { min-height: 54px; }
 }
 
 /* Readable labels and comfortable touch targets for phone use. */
@@ -638,7 +658,8 @@ html[data-theme="dark"] .bottom-tab.active { background: transparent; color: #de
 .modal input, .modal textarea, .modal select { min-height: 46px; padding: 11px 12px; font-size: 16px; line-height: 1.4; }
 .modal textarea { min-height: 96px; }
 .modal-note { font-size: 12px; line-height: 1.5; }
-.modal-close { display: inline-flex; align-items: center; min-height: 44px; padding: 0 8px; font-size: 12px; }
+.modal-close { min-height: 44px; padding: 0 14px; font-size: 12px; }
+.confirm-cancel-button { min-height: 48px; font-size: 13px; }
 .session-length-option { min-height: 82px; }
 .session-length-option small { font-size: 12px; }
 .error-message { font-size: 12px; line-height: 1.45; }
@@ -687,6 +708,8 @@ html[data-theme="dark"] .bottom-tab.active { background: transparent; color: #de
 .home-quick-tile { min-height: 74px; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; text-align: left; border: 1px solid var(--glass-rim); border-radius: 15px; background: radial-gradient(120% 130% at 12% 0%, rgba(255,255,255,.42), transparent 50%), linear-gradient(145deg, rgba(255,255,255,.48), rgba(243,240,255,.28)); box-shadow: var(--shadow-card); -webkit-backdrop-filter: blur(var(--glass-blur-sm)) saturate(160%); backdrop-filter: blur(var(--glass-blur-sm)) saturate(160%); animation: glass-enter .44s cubic-bezier(.2,.75,.25,1) both; transition: transform .22s ease, border-color .22s ease, box-shadow .22s ease; }
 .home-quick-tile:nth-child(1) { animation-delay: .11s; }
 .home-quick-tile:nth-child(2) { animation-delay: .16s; }
+.home-quick-tile:nth-child(3) { animation-delay: .21s; }
+.home-quick-wide { grid-column: 1 / -1; min-height: 64px; }
 .home-quick-tile:hover { transform: translateY(-1px); border-color: rgba(112,97,216,.24); }
 .home-quick-tile:focus-visible { outline: 3px solid rgba(142,124,240,.4); outline-offset: 3px; }
 .home-quick-copy { display: grid; gap: 3px; min-width: 0; }

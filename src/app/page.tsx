@@ -1241,7 +1241,7 @@ export default function Home() {
           <small>{ideaCategoryLabel(idea.category)} · {approved && idea.authorId ? <button type="button" className="idea-author-link" onClick={() => { void openMemberProfile(idea.authorId!); }}>{idea.author}</button> : idea.author}</small>
           <b>{idea.title}</b>
           {idea.details && <small>{idea.details}</small>}
-          <small className="idea-status">{idea.status}</small>
+          <small className={pending ? "idea-status pending" : "idea-status"}>{idea.status}</small>
         </div>
         {canModerate && pending ? <div className="moderation-actions"><button type="button" onClick={() => { void moderateIdea(idea.id); }}>Одобрить</button><button type="button" onClick={() => requestIdeaDeletion(idea)}>Убрать</button></div> : ownPending ? <div className="moderation-actions"><button type="button" className="danger-button" onClick={() => requestConfirm({ kind: "delete-idea", ideaId: idea.id, label: idea.title })}>Удалить</button></div> : pending ? <span className="idea-pending-note">Голосование откроется после проверки</span> : <button type="button" className={voted.includes(idea.id) ? "vote-button voted" : "vote-button"} disabled={votingIdeaIds.includes(idea.id)} onClick={() => { void toggleVote(idea.id); }}>{votingIdeaIds.includes(idea.id) ? "Сохраняю…" : voted.includes(idea.id) ? "Поддержано" : "Поддержать"} · {idea.votes}</button>}
       </div>
@@ -2278,6 +2278,10 @@ export default function Home() {
               <span className="home-quick-copy"><small>Своя идея</small><b>Предложить</b></span>
               <span className="home-quick-arrow" aria-hidden="true">+</span>
             </button>
+            <button type="button" className="home-quick-tile home-quick-wide" onClick={() => navigateFromBottomBar("profile")}>
+              <span className="home-quick-copy"><small>Звание за карточки</small><b>{cardRank.name} · {formatPoints(cardPoints)}</b></span>
+              <span className="home-quick-arrow" aria-hidden="true">→</span>
+            </button>
           </div>
         </>}
 
@@ -2397,7 +2401,7 @@ export default function Home() {
             <small className="rank-next-label">{daily.answered >= DAILY_GOAL ? "Цель выполнена — отличная работа!" : `Осталось ${questionCountLabel(DAILY_GOAL - daily.answered)}`}</small>
           </div>
           <div className="section-title"><div><b>Мои идеи</b><small>Все идеи, которые ты отправил</small></div><button type="button" className="suggest-plus" aria-label="Предложить идею" title="Предложить идею" onClick={() => setShowForm(true)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></div>
-          {myIdeas.length ? <div className="idea-list">{myIdeas.map((idea) => <article className="idea-row profile-idea-row" key={idea.id}><div className="row-copy"><small>{ideaCategoryLabel(idea.category)}</small><b>{idea.title}</b>{idea.details && <small>{idea.details}</small>}<small className="idea-status">{idea.status}</small></div><div className="profile-idea-actions"><span className="profile-votes">{idea.votes}<small>{pluralRu(idea.votes, "голос", "голоса", "голосов")}</small></span>{idea.status === "На проверке" && <button type="button" className="danger-button" onClick={() => requestConfirm({ kind: "delete-idea", ideaId: idea.id, label: idea.title })}>Удалить</button>}</div></article>)}</div> : <EmptyState description="Когда предложишь идею, она появится здесь вместе с поддержкой других." illustrate={false}/>}
+          {myIdeas.length ? <div className="idea-list">{myIdeas.map((idea) => <article className="idea-row profile-idea-row" key={idea.id}><div className="row-copy"><small>{ideaCategoryLabel(idea.category)}</small><b>{idea.title}</b>{idea.details && <small>{idea.details}</small>}<small className={idea.status === "На проверке" ? "idea-status pending" : "idea-status"}>{idea.status}</small></div><div className="profile-idea-actions"><span className="profile-votes">{idea.votes}<small>{pluralRu(idea.votes, "голос", "голоса", "голосов")}</small></span>{idea.status === "На проверке" && <button type="button" className="danger-button" onClick={() => requestConfirm({ kind: "delete-idea", ideaId: idea.id, label: idea.title })}>Удалить</button>}</div></article>)}</div> : <EmptyState description="Когда предложишь идею, она появится здесь вместе с поддержкой других." illustrate={false}/>}
         </section>}
       </div>
 
@@ -2527,23 +2531,27 @@ export default function Home() {
       </section></div>}
 
       {pendingAdminDelete && <div className="modal-backdrop confirm-layer" onMouseDown={(event) => { if (event.target === event.currentTarget && !adminActionLoading) setPendingAdminDelete(null); }}><section className="modal confirm-modal" role="dialog" aria-modal="true" aria-labelledby="delete-confirm-title" data-modal="confirm">
-        <button type="button" className="modal-close" disabled={adminActionLoading} onClick={() => setPendingAdminDelete(null)}>Отмена</button>
         <span className="delete-mark">!</span>
         <h2 id="delete-confirm-title">{pendingAdminDelete.kind === "account" ? "Удалить аккаунт?" : "Удалить идею?"}</h2>
         <p><b>{pendingAdminDelete.label}</b></p>
         <p>{pendingAdminDelete.kind === "account" ? "Вместе с аккаунтом удалятся его идеи и голоса. Это действие нельзя отменить." : "Идея и голоса под ней будут удалены без возможности восстановления."}</p>
         {adminError && <p className="admin-error" role="alert">{adminError}</p>}
-        <button className="danger-confirm-button" type="button" disabled={adminActionLoading} onClick={() => { void confirmAdminDeletion(); }}>{adminActionLoading ? "Удаляю…" : "Удалить"}</button>
+        <div className="confirm-actions">
+          <button type="button" className="confirm-cancel-button" disabled={adminActionLoading} onClick={() => setPendingAdminDelete(null)}>Отмена</button>
+          <button className="danger-confirm-button" type="button" disabled={adminActionLoading} onClick={() => { void confirmAdminDeletion(); }}>{adminActionLoading ? "Удаляю…" : "Удалить"}</button>
+        </div>
       </section></div>}
 
       {confirmAction && <div className="modal-backdrop confirm-layer" onMouseDown={(event) => { if (event.target === event.currentTarget && !confirmLoading) { setConfirmAction(null); setConfirmError(""); } }}><section className="modal confirm-modal" role="dialog" aria-modal="true" aria-labelledby="user-confirm-title" data-modal="user-confirm">
-        <button type="button" className="modal-close" disabled={confirmLoading} onClick={() => { setConfirmAction(null); setConfirmError(""); }}>{confirmAction.kind === "quiz" ? "Остаться" : "Отмена"}</button>
         {confirmAction.kind === "delete-idea" || confirmAction.kind === "delete-comment" ? <span className="delete-mark">!</span> : null}
         <h2 id="user-confirm-title">{confirmAction.kind === "quiz" ? "Выйти из тренировки?" : confirmAction.kind === "logout" ? "Выйти из аккаунта?" : confirmAction.kind === "delete-comment" ? "Удалить комментарий?" : "Удалить идею?"}</h2>
         {confirmAction.kind === "delete-idea" || confirmAction.kind === "delete-comment" ? <p><b>{confirmAction.label}</b></p> : null}
         <p>{confirmAction.kind === "quiz" ? "Текущая тренировка закроется, а её результаты не будут показаны. Уже начисленные баллы останутся." : confirmAction.kind === "logout" ? "На этом устройстве придётся снова войти по логину и паролю." : confirmAction.kind === "delete-comment" ? "Комментарий удалится без возможности восстановления." : "Идея удалится без возможности восстановления."}</p>
         {confirmError && <p className="admin-error" role="alert">{confirmError}</p>}
-        <button className={confirmAction.kind === "delete-idea" || confirmAction.kind === "delete-comment" ? "danger-confirm-button" : "primary-button"} type="button" disabled={confirmLoading} onClick={() => { void confirmUserAction(); }}>{confirmLoading ? "Удаляю…" : confirmAction.kind === "quiz" ? "К наборам" : confirmAction.kind === "logout" ? "Выйти" : "Удалить"}</button>
+        <div className="confirm-actions">
+          <button type="button" className="confirm-cancel-button" disabled={confirmLoading} onClick={() => { setConfirmAction(null); setConfirmError(""); }}>{confirmAction.kind === "quiz" ? "Остаться" : "Отмена"}</button>
+          <button className={confirmAction.kind === "delete-idea" || confirmAction.kind === "delete-comment" ? "danger-confirm-button" : "primary-button"} type="button" disabled={confirmLoading} onClick={() => { void confirmUserAction(); }}>{confirmLoading ? (confirmAction.kind === "quiz" ? "Закрываю…" : confirmAction.kind === "logout" ? "Выхожу…" : "Удаляю…") : confirmAction.kind === "quiz" ? "К наборам" : confirmAction.kind === "logout" ? "Выйти" : "Удалить"}</button>
+        </div>
       </section></div>}
 
       {recoveryModal}
