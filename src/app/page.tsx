@@ -1802,6 +1802,7 @@ export default function Home() {
       button.style.setProperty("--press-sy", (base + Math.abs(ny) * stretchY).toFixed(4));
       button.style.setProperty("--press-x", `${(nx * shiftX).toFixed(2)}px`);
       button.style.setProperty("--press-y", `${(ny * shiftY).toFixed(2)}px`);
+      button.style.setProperty("--press-rot", `${(nx * 0.55).toFixed(2)}deg`);
       button.style.setProperty("--press-lx", `${x.toFixed(2)}px`);
       button.style.setProperty("--press-ly", `${y.toFixed(2)}px`);
       button.style.setProperty("--press-d", `${Math.ceil(Math.hypot(rect.width, rect.height) * 1.45)}px`);
