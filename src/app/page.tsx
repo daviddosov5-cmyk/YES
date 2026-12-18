@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import Image from "next/image";
 import { Capacitor } from "@capacitor/core";
 import { Haptics, ImpactStyle } from "@capacitor/haptics";
@@ -322,6 +322,8 @@ export default function Home() {
   const [cloudReady, setCloudReady] = useState(false);
   const [cloudError, setCloudError] = useState("");
   const localIdeasRef = useRef<Idea[]>([]);
+  const ideaListRef = useRef<HTMLDivElement | null>(null);
+  const ideaFlipTopsRef = useRef<Map<string, number>>(new Map());
   const lockedActionsRef = useRef(new Set<string>());
   const profileRequestRef = useRef(0);
   const pressEffectsRef = useRef(true);
@@ -1096,7 +1098,7 @@ export default function Home() {
     const commentsOpen = openCommentsIds.includes(idea.id);
     const draft = commentDrafts[idea.id] ?? "";
     const ideaCommentError = commentErrors[idea.id] ?? "";
-    return <article className={approved ? "idea-row idea-card" : "idea-row"} key={idea.id}>
+    return <article className={approved ? "idea-row idea-card" : "idea-row"} data-idea-id={idea.id} key={idea.id}>
       <div className="idea-card-main">
         <div className="row-copy">
           <small>{ideaCategoryLabel(idea.category)} · {approved && idea.authorId ? <button type="button" className="idea-author-link" onClick={() => { void openMemberProfile(idea.authorId!); }}>{idea.author}</button> : idea.author}</small>
@@ -1554,9 +1556,46 @@ export default function Home() {
   const activeNavIndex = Math.max(0, navigationItems.findIndex(([key]) => key === section));
   const submittedCurrentQuestion = selectedAnswers[questionIndex];
   const dailyCompleted = daily.answered >= DAILY_GOAL;
-  const dailyProgress = Math.min(100, (daily.answered / DAILY_GOAL) * 100);
   const continueDeckIndex = decks.findIndex((deck) => !cardBankLoaded || deck.cards.length > 0);
   const continueDeckLabel = continueDeckIndex >= 0 ? `Продолжить: ${decks[continueDeckIndex].title}` : "Все наборы пройдены";
+  const quizActive = section === "cards" && activeDeck !== null && !quizFinished && Boolean(currentQuestion);
+
+  function changeIdeaSort(nextSort: IdeaSort) {
+    if (nextSort === ideaSort) return;
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const list = ideaListRef.current;
+    if (reducedMotion || !list) {
+      ideaFlipTopsRef.current = new Map();
+      setIdeaSort(nextSort);
+      return;
+    }
+    const tops = new Map<string, number>();
+    list.querySelectorAll<HTMLElement>(".idea-row[data-idea-id]").forEach((card) => {
+      const id = card.dataset.ideaId;
+      if (id) tops.set(id, card.getBoundingClientRect().top);
+    });
+    ideaFlipTopsRef.current = tops;
+    setIdeaSort(nextSort);
+  }
+
+  useLayoutEffect(() => {
+    const previousTops = ideaFlipTopsRef.current;
+    if (!previousTops.size) return;
+    ideaFlipTopsRef.current = new Map();
+    const list = ideaListRef.current;
+    if (!list || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    list.querySelectorAll<HTMLElement>(".idea-row[data-idea-id]").forEach((card) => {
+      const id = card.dataset.ideaId;
+      const oldTop = id ? previousTops.get(id) : undefined;
+      if (oldTop === undefined) return;
+      const delta = oldTop - card.getBoundingClientRect().top;
+      if (Math.abs(delta) < 1) return;
+      card.animate(
+        [{ transform: `translateY(${delta}px)` }, { transform: "translateY(0)" }],
+        { duration: 420, easing: "cubic-bezier(.2,.82,.2,1)" },
+      );
+    });
+  }, [ideaSort]);
 
   useEffect(() => {
     const client = getSupabaseClient();
@@ -2045,7 +2084,7 @@ export default function Home() {
   );
 
   return (
-    <main className="mobile-app">
+    <main className={quizActive ? "mobile-app quiz-active" : "mobile-app"}>
       <header className="profile-bar">
         <div className="identity-button">
           <span className="identity-mark">{nickname ? nickname[0].toUpperCase() : "У"}</span>
@@ -2055,22 +2094,9 @@ export default function Home() {
       </header>
 
       {section === "home" ? (
-        <section className="accent-heading home-hero" aria-labelledby="home-hero-title">
-          <div className="hero-top">
-            <div>
-              <h1 id="home-hero-title">Что сегодня?</h1>
-              <p>Карточки, идеи на 15 минут и твой профиль</p>
-            </div>
-            <span className="hero-streak">Серия: {dayCountLabel(daily.streak)}</span>
-          </div>
-          <div className="hero-goal">
-            <div className="hero-goal-row"><span>{dailyCompleted ? "Цель на сегодня выполнена" : "Цель на сегодня"}</span><b>{Math.min(daily.answered, DAILY_GOAL)} из {DAILY_GOAL}</b></div>
-            <div className="hero-progress" role="progressbar" aria-label="Цель на сегодня" aria-valuemin={0} aria-valuemax={DAILY_GOAL} aria-valuenow={Math.min(daily.answered, DAILY_GOAL)}><span style={{ width: `${dailyProgress}%` }}/></div>
-          </div>
-          <button type="button" className="hero-continue" onClick={() => { if (continueDeckIndex >= 0) openDeckOptions(continueDeckIndex, true); else navigateFromBottomBar("cards"); }}>
-            <span>{continueDeckLabel}</span>
-            <span aria-hidden="true">→</span>
-          </button>
+        <section className="accent-heading" aria-labelledby="home-title">
+          <h1 id="home-title">Что сегодня?</h1>
+          <p>Карточки, идеи на 15 минут и твой профиль</p>
         </section>
       ) : (
         <section className="accent-heading">
@@ -2079,24 +2105,30 @@ export default function Home() {
         </section>
       )}
 
-      <div className={`screen-content ${navDirection === "forward" ? "slide-from-right" : "slide-from-left"}`} key={section}>
+      <div className={`screen-content ${navDirection === "forward" ? "slide-from-right" : "slide-from-left"}${section === "home" ? " no-scroll" : ""}${quizActive ? " quiz-focus" : ""}`} key={section}>
         {cloudError && <p className="error-message" role="alert">{cloudError}</p>}
         {hasSupabaseConfig() && !cloudReady && !cloudError && <p className="modal-note" role="status">Подключаем общее хранилище…</p>}
         {section === "home" && <>
-          <section className="content-section">
-            <div className="section-title"><div><b>Повторение</b><small>Выбери набор вопросов</small></div><button type="button" onClick={() => navigateFromBottomBar("cards")}>Все наборы</button></div>
-            <div className="home-decks">{decks.map((deck, index) => <button type="button" className="glass-row" key={deck.subject} disabled={cardBankLoaded && !deck.cards.length} onClick={() => openDeckOptions(index, true)}><span className="row-copy"><b>{deck.title}</b><small>{questionCountLabel(cardBankLoaded ? deck.cards.length : deck.count)}</small></span><span className="row-action">{cardBankLoaded && !deck.cards.length ? "Завершено" : "Начать"}</span></button>)}</div>
-          </section>
-          <section className="content-section">
-            <div className="section-title">
-              <div><b>Идеи для 15 минут</b><small>{visibleIdeas.length ? ideaCountLabel(visibleIdeas.length) : "Пока пусто"}</small></div>
-              <div className="section-heading-actions">
-                {visibleIdeas.length > 0 && <button type="button" onClick={() => navigateFromBottomBar("activities")}>Все</button>}
-                <button type="button" className="suggest-plus" aria-label="Предложить идею" title="Предложить идею" onClick={() => setShowForm(true)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
-              </div>
+          <section className="home-summary" aria-label="Цель на сегодня и следующий набор">
+            <div className="home-stats">
+              <div className="home-stat"><span>Цель на сегодня</span><b>{dailyCompleted ? "Выполнено" : `${Math.min(daily.answered, DAILY_GOAL)} из ${DAILY_GOAL}`}</b></div>
+              <div className="home-stat"><span>Серия дней</span><b>{dayCountLabel(daily.streak)}</b></div>
             </div>
-            {visibleIdeas.length ? <div className="home-ideas">{sortedVisibleIdeas.slice(0, 3).map((idea) => <button type="button" className="glass-row home-idea-row" key={idea.id} onClick={() => navigateFromBottomBar("activities")}><span className="row-copy"><b>{idea.title}</b><small>{ideaCategoryLabel(idea.category)} · {idea.status}</small></span><span className="row-action">Открыть</span></button>)}</div> : <EmptyState description="Добавь первую идею для 15 минут." illustrate={false}/>}
+            <button type="button" className="home-continue" onClick={() => { if (continueDeckIndex >= 0) openDeckOptions(continueDeckIndex, true); else navigateFromBottomBar("cards"); }}>
+              <span>{continueDeckLabel}</span>
+              <span aria-hidden="true">→</span>
+            </button>
           </section>
+          <div className="home-quick">
+            <button type="button" className="home-quick-tile" onClick={() => navigateFromBottomBar("activities")}>
+              <span className="home-quick-copy"><small>Идеи для 15 минут</small><b>{visibleIdeas.length ? ideaCountLabel(visibleIdeas.length) : "Пока пусто"}</b></span>
+              <span className="home-quick-arrow" aria-hidden="true">→</span>
+            </button>
+            <button type="button" className="home-quick-tile" onClick={() => setShowForm(true)}>
+              <span className="home-quick-copy"><small>Своя идея</small><b>Предложить</b></span>
+              <span className="home-quick-arrow" aria-hidden="true">+</span>
+            </button>
+          </div>
         </>}
 
         {section === "cards" && <section className="content-section">
@@ -2142,11 +2174,14 @@ export default function Home() {
               </div>
             </>
           ) : (
-            <div className="quiz-panel">
+            <div className="quiz-panel quiz-focus-panel">
+              <div className="quiz-focus-top">
+                <button type="button" className="quiz-exit" onClick={requestReturnToDecks}><span aria-hidden="true">←</span> К наборам</button>
+                <b className="quiz-score">Счёт: {cardPoints}</b>
+              </div>
               <div className="quiz-status">
                 <span>Вопрос {questionIndex + 1} из {shuffledCards.length}</span>
                 <span>{subjectLabel(decks[activeDeck!].subject)}</span>
-                <b className="quiz-score">Счёт: {cardPoints}</b>
               </div>
               <div className="quiz-progress-block">
                 <div className="quiz-progress-label"><span>Вопросов завершено</span><b>{completedQuestions} из {shuffledCards.length}</b></div>
@@ -2195,7 +2230,7 @@ export default function Home() {
           )}
         </section>}
 
-        {section === "activities" && <section className="content-section"><div className="section-title"><div><b>Идеи для 15 минут</b><small>{visibleIdeas.length ? "Выбирай и поддерживай идеи" : "Предложи короткую игру или занятие"}</small></div><button type="button" className="suggest-plus" aria-label="Предложить идею" title="Предложить идею" onClick={() => setShowForm(true)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></div>{visibleIdeas.length > 1 && <div className="idea-sort" role="group" aria-label="Сортировка идей"><span className="idea-sort-label">Сортировка</span><div className="idea-sort-tabs"><button type="button" aria-pressed={ideaSort === "popular"} className={ideaSort === "popular" ? "idea-sort-tab active" : "idea-sort-tab"} onClick={() => setIdeaSort("popular")}>Популярные</button><button type="button" aria-pressed={ideaSort === "new"} className={ideaSort === "new" ? "idea-sort-tab active" : "idea-sort-tab"} onClick={() => setIdeaSort("new")}>Новые</button></div></div>}{visibleIdeas.length ? <div className="idea-list">{sortedVisibleIdeas.map(renderIdeaCard)}</div> : <EmptyState description="Добавь короткую игру или занятие."/>}</section>}
+        {section === "activities" && <section className="content-section"><div className="section-title"><div><b>Идеи для 15 минут</b><small>{visibleIdeas.length ? "Выбирай и поддерживай идеи" : "Предложи короткую игру или занятие"}</small></div><button type="button" className="suggest-plus" aria-label="Предложить идею" title="Предложить идею" onClick={() => setShowForm(true)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></div>{visibleIdeas.length > 1 && <div className="idea-sort" role="group" aria-label="Сортировка идей"><span className="idea-sort-label">Сортировка</span><div className="idea-sort-tabs"><span className="idea-sort-indicator" aria-hidden="true" data-position={ideaSort}/><button type="button" aria-pressed={ideaSort === "popular"} className={ideaSort === "popular" ? "idea-sort-tab active" : "idea-sort-tab"} onClick={() => changeIdeaSort("popular")}>Популярные</button><button type="button" aria-pressed={ideaSort === "new"} className={ideaSort === "new" ? "idea-sort-tab active" : "idea-sort-tab"} onClick={() => changeIdeaSort("new")}>Новые</button></div></div>}{visibleIdeas.length ? <div className="idea-list" ref={ideaListRef}>{sortedVisibleIdeas.map(renderIdeaCard)}</div> : <EmptyState description="Добавь короткую игру или занятие."/>}</section>}
 
         {section === "profile" && <section className="content-section profile-section">
           <div className="profile-summary">
